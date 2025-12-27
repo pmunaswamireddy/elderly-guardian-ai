@@ -1,0 +1,14 @@
+INFO:     Started server process [15744]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+SQLite database already contains data
+SQLite database initialized successfully
+Starting Elderly Guardian AI Backend v2.0 on http://0.0.0.0:8000
+Enhanced with AI Assistant, Vitals Monitoring, and Disease Prediction
+INFO:     127.0.0.1:53572 - "GET /medicines HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53579 - "GET /appointments HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53584 - "POST /medicines HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:53590 - "POST /medicines HTTP/1.1" 422 Unprocessable Content
+INFO:     127.0.0.1:53000 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53000 - "GET /favicon.ico HTTP/1.1" 404 Not Found
