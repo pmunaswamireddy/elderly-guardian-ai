@@ -1,0 +1,35 @@
+# Node.js
+node_modules/
+dist/
+build/
+.env
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+.pytest_cache/
+
+# Databases
+*.db
+*.sqlite3
+
+# IDEs
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project Specific
+backend_err.txt
+backend_start.log
+ocr_debug.json
+ocr_debug.log
+frontend/public/avatars/
+backend/uploads/

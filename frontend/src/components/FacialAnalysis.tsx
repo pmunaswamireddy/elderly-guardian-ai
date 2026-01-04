@@ -1,19 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Camera, RefreshCw, ShieldCheck, Activity, Heart, Droplet, Brain, Eye, AlertCircle, CheckCircle, X } from 'lucide-react';
+import { Camera, RefreshCw, ShieldCheck, Activity, Heart, Droplet, Brain, Eye, CheckCircle } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { API_BASE_URL } from '../config';
 
 function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
-interface Detection {
-    name: string;
-    value: string | boolean;
-    confidence: number;
-    status: 'good' | 'warning' | 'critical';
-}
 
 interface AnalysisResult {
     status: string;
@@ -62,64 +57,57 @@ const FacialAnalysis: React.FC = () => {
     const startAnalysis = async () => {
         setIsAnalyzing(true);
         setCurrentStep(0);
-        
-        // Simulate camera access
+        setResult(null);
+
+        // Start camera stream
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: true });
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
                 setIsStreaming(true);
             }
-        } catch (error) {
-            console.log('Camera access denied, using simulation');
-        }
 
-        // Simulate AI analysis
-        setTimeout(() => {
+            // Wait for camera to stabilize
+            await new Promise(resolve => setTimeout(resolve, 2000));
+
+            // Capture frame
+            const canvas = document.createElement('canvas');
+            if (videoRef.current) {
+                canvas.width = videoRef.current.videoWidth;
+                canvas.height = videoRef.current.videoHeight;
+                canvas.getContext('2d')?.drawImage(videoRef.current, 0, 0);
+
+                const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+
+                if (blob) {
+                    const formData = new FormData();
+                    formData.append('file', blob, 'face.jpg');
+
+                    const response = await fetch(`${API_BASE_URL}/analyze/face`, {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    const data = await response.json();
+                    setResult(data);
+                }
+            }
+        } catch (error) {
+            console.error('Analysis failed:', error);
+            alert('Could not access camera or analysis failed. Please ensure camera permissions are granted.');
+        } finally {
             setIsAnalyzing(false);
             setIsStreaming(false);
-            
+
             // Stop camera stream
             if (videoRef.current && videoRef.current.srcObject) {
                 const stream = videoRef.current.srcObject as MediaStream;
                 stream.getTracks().forEach(track => track.stop());
+                videoRef.current.srcObject = null;
             }
-
-            const mockResult: AnalysisResult = {
-                status: "Healthy",
-                accuracy: 0.98,
-                detections: {
-                    fatigue: { level: "Low", confidence: 0.85 },
-                    jaundice: { detected: false, confidence: 0.92 },
-                    stress: { level: "Minimal", confidence: 0.78 },
-                    dehydration: { detected: false, confidence: 0.88 },
-                    anemia: { detected: false, confidence: 0.90 }
-                },
-                vitals_estimated: {
-                    heart_rate: 72,
-                    blood_pressure: "120/80",
-                    oxygen_saturation: 98
-                },
-                summary: "User appears well-rested and shows normal hydration markers. No immediate health concerns detected.",
-                recommendations: [
-                    "Continue current sleep schedule",
-                    "Maintain hydration levels",
-                    "Regular exercise recommended"
-                ]
-            };
-            
-            setResult(mockResult);
-        }, 6000);
-    };
-
-    const getStatusColor = (status: string) => {
-        switch (status) {
-            case 'good': return 'text-emerald-600 bg-emerald-50';
-            case 'warning': return 'text-amber-600 bg-amber-50';
-            case 'critical': return 'text-red-600 bg-red-50';
-            default: return 'text-gray-600 bg-gray-50';
         }
     };
+
 
     const getDetectionStatus = (detection: any) => {
         if (typeof detection === 'object' && detection.detected !== undefined) {
@@ -207,7 +195,7 @@ const FacialAnalysis: React.FC = () => {
                         muted
                         className={cn("absolute inset-0 w-full h-full object-cover", isStreaming ? "block" : "hidden")}
                     />
-                    
+
                     {!isStreaming && !result && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400">
                             {isAnalyzing ? (
@@ -336,7 +324,7 @@ const FacialAnalysis: React.FC = () => {
                                             </div>
                                             <div className="text-right">
                                                 <span className="text-sm font-bold text-gray-600">
-                                                    {typeof detection === 'object' ? (detection.detected ? 'Detected' : detection.level) : detection}
+                                                    {'detected' in (detection as any) ? ((detection as any).detected ? 'Detected' : 'Not Detected') : (detection as any).level}
                                                 </span>
                                                 <div className="text-xs text-gray-400">
                                                     {Math.round((detection as any).confidence * 100)}% confidence

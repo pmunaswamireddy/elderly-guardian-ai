@@ -1,6 +1,5 @@
-import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, Pill, Calendar, Activity, X } from 'lucide-react';
+import { Bell, Pill, Calendar, Activity } from 'lucide-react';
 import { cn } from '../utils/cn';
 
 interface NotificationDropdownProps {
@@ -76,8 +75,14 @@ export function NotificationDropdown({
                                     )}
 
                                     {/* Medicines */}
-                                    {upcomingMedicines.map(med => (
-                                        <div key={med.id} className="p-4 hover:bg-slate-50 transition-colors cursor-pointer group">
+                                    {upcomingMedicines.map((med, i) => (
+                                        <motion.div
+                                            key={med.id}
+                                            initial={{ opacity: 0, x: -10 }}
+                                            animate={{ opacity: 1, x: 0 }}
+                                            transition={{ delay: i * 0.1 }}
+                                            className="p-4 hover:bg-slate-50 transition-colors cursor-pointer group"
+                                        >
                                             <div className="flex gap-3">
                                                 <div className="p-2 bg-emerald-100 rounded-xl group-hover:scale-110 transition-transform">
                                                     <Pill className="w-5 h-5 text-emerald-600" />
@@ -88,11 +93,11 @@ export function NotificationDropdown({
                                                         Take <span className="font-medium text-emerald-600">{med.name}</span> ({med.dosage})
                                                     </p>
                                                     <p className="text-[10px] bg-slate-100 px-2 py-0.5 rounded-full inline-block mt-1.5 text-slate-500">
-                                                        {med.time} • {med.afterMeal ? 'After Meal' : 'Before Meal'}
+                                                        {med.time} • {med.frequency || 'Daily'} • {med.after_meal ? 'After Meal' : 'Before Meal'}
                                                     </p>
                                                 </div>
                                             </div>
-                                        </div>
+                                        </motion.div>
                                     ))}
 
                                     {/* Appointments */}

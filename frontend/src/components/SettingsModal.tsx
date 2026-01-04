@@ -197,6 +197,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, u
 													<option value="te">Telugu (తెలుగు)</option>
 													<option value="kn">Kannada (ಕನ್ನಡ)</option>
 													<option value="ml">Malayalam (മലയാളം)</option>
+													<option value="gu">Gujarati (ગુજરાતી)</option>
+													<option value="bn">Bengali (বাংলা)</option>
+													<option value="mr">Marathi (मराठी)</option>
+													<option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+													<option value="ur">Urdu (اردو)</option>
+													<option value="or">Odia (ଓଡ଼ିଆ)</option>
+													<option value="bn">Bengali (বাংলা)</option>
+													<option value="as">Assamese (অসমীয়া)</option>
+													<option value="mai">Maithili (मैथिली)</option>
+													<option value="sat">Santali (ᱥᱟᱱᱛᱟᱲᱤ)</option>
+													<option value="ks">Kashmiri (کٲشُر)</option>
+													<option value="ne">Nepali (नेपाली)</option>
+													<option value="kok">Konkani (कोंकणी)</option>
+													<option value="sd">Sindhi (سنڌي)</option>
+													<option value="doi">Dogri (डोगरी)</option>
+													<option value="mni">Manipuri (মণিপুরী)</option>
+													<option value="brx">Bodo (बड़ो)</option>
+													<option value="sa">Sanskrit (संस्कृतम्)</option>
 												</select>
 											</div>
 										</div>
@@ -232,7 +250,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, u
 													<p className="text-xs text-slate-500">Customize AI assistant voice quality</p>
 												</div>
 											</div>
-											
+
 											{/* Voice Model Selection */}
 											<div className="space-y-2">
 												<label className="text-xs font-semibold text-slate-600 ml-1">Voice Model</label>
@@ -376,6 +394,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, u
 																			<option value="te">Telugu (తెలుగు)</option>
 																			<option value="kn">Kannada (ಕನ್ನಡ)</option>
 																			<option value="ml">Malayalam (മലയാളം)</option>
+																			<option value="gu">Gujarati (ગુજરાતી)</option>
+																			<option value="bn">Bengali (বাংলা)</option>
+																			<option value="mr">Marathi (मराठी)</option>
+																			<option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+																			<option value="ur">Urdu (اردو)</option>
+																			<option value="or">Odia (ଓଡ଼ିଆ)</option>
+																			<option value="as">Assamese (অসমীয়া)</option>
+																			<option value="mai">Maithili (मैथिली)</option>
+																			<option value="sat">Santali (ᱥᱟᱱᱛᱟᱲᱤ)</option>
+																			<option value="ks">Kashmiri (کٲشُر)</option>
+																			<option value="ne">Nepali (नेपाली)</option>
+																			<option value="kok">Konkani (कोंकणी)</option>
+																			<option value="sd">Sindhi (سنڌي)</option>
+																			<option value="doi">Dogri (डोगरी)</option>
+																			<option value="mni">Manipuri (মণিপুরী)</option>
+																			<option value="brx">Bodo (बड़ो)</option>
+																			<option value="sa">Sanskrit (संस्कृतम्)</option>
 																		</select>
 																	</div>
 																</div>

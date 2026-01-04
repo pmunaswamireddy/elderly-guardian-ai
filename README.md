@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🏥 Elderly Guardian AI - Comprehensive Healthcare Assistant
 
 A cutting-edge, AI-powered healthcare monitoring system designed specifically for elderly users, featuring advanced facial analysis, voice recognition, disease prediction, and comprehensive health management.

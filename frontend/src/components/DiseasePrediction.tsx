@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Camera, Upload, Brain, AlertTriangle, CheckCircle, Activity, Shield, X } from 'lucide-react';
+import { Camera, Upload, Brain, AlertTriangle, CheckCircle, Activity, Shield } from 'lucide-react';
+import { API_BASE_URL } from '../config';
 
 interface Prediction {
   condition: string;
@@ -35,28 +36,23 @@ const DiseasePrediction: React.FC = () => {
     if (!selectedFile) return;
 
     setIsAnalyzing(true);
-    
-    // Simulate API call
-    setTimeout(() => {
-      const mockResult: AnalysisResult = {
-        predictions: [
-          { condition: "Normal Health", probability: 0.85, severity: "Low" },
-          { condition: "Vitamin D Deficiency", probability: 0.08, severity: "Mild" },
-          { condition: "Hypertension Risk", probability: 0.05, severity: "Moderate" },
-          { condition: "Diabetes Risk", probability: 0.02, severity: "Moderate" }
-        ],
-        primary_assessment: "Overall health appears normal with minor risk factors",
-        recommendations: [
-          "Maintain current diet and exercise routine",
-          "Consider vitamin D supplements after consultation",
-          "Regular blood pressure monitoring recommended"
-        ],
-        confidence: 0.87,
-        disclaimer: "This is not a medical diagnosis. Please consult healthcare professionals."
-      };
-      setResult(mockResult);
+    try {
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+
+      const response = await fetch(`${API_BASE_URL}/predict/disease`, {
+        method: 'POST',
+        body: formData
+      });
+
+      const data = await response.json();
+      setResult(data);
+    } catch (error) {
+      console.error('Disease prediction failed:', error);
+      alert('Analysis failed. Please try again with a clearer image.');
+    } finally {
       setIsAnalyzing(false);
-    }, 3000);
+    }
   };
 
   const getSeverityColor = (severity: string) => {
@@ -194,7 +190,7 @@ const DiseasePrediction: React.FC = () => {
                 </div>
               </div>
               <div className="w-full bg-gray-200 rounded-full h-3">
-                <div 
+                <div
                   className="bg-gradient-to-r from-purple-500 to-pink-500 h-3 rounded-full transition-all duration-1000"
                   style={{ width: getProbabilityWidth(result.confidence) }}
                 />
@@ -233,7 +229,7 @@ const DiseasePrediction: React.FC = () => {
                         </span>
                       </div>
                       <div className="w-full bg-slate-200 rounded-full h-2">
-                        <div 
+                        <div
                           className="bg-gradient-to-r from-purple-500 to-pink-500 h-2 rounded-full transition-all duration-1000"
                           style={{ width: getProbabilityWidth(prediction.probability) }}
                         />

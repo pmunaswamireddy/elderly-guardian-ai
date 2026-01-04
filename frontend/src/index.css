@@ -168,6 +168,10 @@
   .glass-input {
     @apply bg-white/70 backdrop-blur-md border border-white/50 rounded-2xl px-6 py-4 outline-none focus:ring-2 focus:ring-sapphire-500/50 transition-all placeholder:text-slate-400 text-slate-900 font-medium;
   }
+
+  .glass-input-light {
+    @apply bg-slate-100/50 border-2 border-slate-200/50 rounded-2xl px-6 py-4 outline-none focus:border-sapphire-500/50 focus:bg-white transition-all placeholder:text-slate-400 text-slate-900 font-medium;
+  }
 }
 
 /* Advanced Animations */
@@ -374,9 +378,133 @@ button:focus {
   outline-offset: 2px;
 }
 
-/* Dark mode support (future enhancement) */
-@media (prefers-color-scheme: dark) {
-  .glass-card {
-    @apply bg-sapphire-700/20 border-white/10;
+/* Magic Border Animation */
+@keyframes border-rotate {
+  from {
+    transform: rotate(0deg);
   }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.magic-border-container {
+  position: relative;
+  overflow: hidden;
+  padding: 4px;
+  /* Border thickness */
+  z-index: 0;
+}
+
+.magic-border-container::before {
+  content: '';
+  position: absolute;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  background: conic-gradient(from 0deg,
+      #ff0000, #ff7f00, #ffff00, #00ff00, #0000ff, #4b0082, #8f00ff, #ff0000);
+  animation: border-rotate 4s linear infinite;
+  z-index: -2;
+}
+
+.magic-border-container::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  /* Match padding */
+  background: inherit;
+  border-radius: inherit;
+  z-index: -1;
+}
+
+.magic-tile {
+  @apply relative overflow-hidden transition-all duration-150;
+  background: linear-gradient(45deg,
+      rgba(255, 69, 69, 0.15),
+      rgba(0, 255, 153, 0.15),
+      rgba(0, 106, 255, 0.15),
+      rgba(255, 0, 149, 0.15));
+  background-size: 300% 300%;
+  animation: rainbow-mesh-flow 5s linear infinite;
+  transform: translateZ(0);
+  will-change: transform, box-shadow, background;
+}
+
+.rainbow-mesh {
+  background: linear-gradient(45deg,
+      rgba(255, 69, 69, 0.2),
+      rgba(0, 255, 153, 0.2),
+      rgba(0, 106, 255, 0.2),
+      rgba(255, 0, 149, 0.2)) !important;
+  background-size: 300% 300% !important;
+  animation: rainbow-mesh-flow 5s linear infinite !important;
+}
+
+.magic-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  /* Thinner for performance */
+  border-radius: inherit;
+  background: conic-gradient(from var(--angle), #ff4545, #00ff99, #006aff, #ff0095, #ff4545);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: rotate-gradient 1.5s linear infinite;
+  /* 2x faster */
+  z-index: 10;
+}
+
+@property --angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes rotate-gradient {
+  to {
+    --angle: 360deg;
+  }
+}
+
+@keyframes rainbow-mesh-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.magic-button {
+  @apply relative flex items-center justify-center transition-all duration-100;
+  transform: translateZ(0);
+  will-change: transform, filter;
+}
+
+.magic-button::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--angle), #ff4545, #00ff99, #006aff, #ff0095, #ff4545);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: rotate-gradient 1s linear infinite;
+  /* Very fast */
 }
