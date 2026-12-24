@@ -87,20 +87,18 @@ http_client = httpx.AsyncClient()
 async def call_ai_agent(messages, temperature=0.1, timeout=30.0):
     """
     6-Tier AI Failover Chain (all free tiers):
-      1. Gemini 2.0 Flash         – Google AI Studio (1500 req/day free)
-      2. DeepSeek R1              – OpenRouter free  (:free, top reasoning model)
-      3. Qwen 2.5-72B             – OpenRouter free  (:free, strong multilingual)
-      4. Groq Llama 3.3-70B      – Groq free (6000 req/day)
-      5. Mistral Small 2409       – Mistral free tier
-      6. Groq Llama 3.1-8B       – Groq fallback
+      1. Gemini 2.5 Flash-Lite/Flash – Google AI Studio
+      2. OpenRouter free models      – DeepSeek R1, Gemma 3, Llama 3.3
+      3. Groq active models          – Llama 3.3-70B, Llama 3.1-8B
+      4. Mistral Small Latest        – Mistral SDK
     """
     import asyncio
 
     # ── Tier 1: Gemini Direct (FREE · 1500 req/day) ──
     if genai_client:
         gemini_models = [
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
         ]
         gemini_prompt = ""
         for msg in messages:
@@ -126,7 +124,6 @@ async def call_ai_agent(messages, temperature=0.1, timeout=30.0):
     if OPENROUTER_API_KEY:
         openrouter_models = [
             "deepseek/deepseek-r1-0528:free",         # Reasoning (Free)
-            "qwen/qwen3-coder:free",                # Powerful Coding/Reasoning (Free)
             "google/gemma-3-27b-it:free",            # Large Context (Free)
             "meta-llama/llama-3.3-70b-instruct:free", # Stable Fallback (Free)
             "liquid/lfm-2.5-1.2b-instruct:free",     # Fast (Free)
@@ -159,8 +156,6 @@ async def call_ai_agent(messages, temperature=0.1, timeout=30.0):
     # ── Tier 4: Groq Models (Fast & Free) ──
     groq_models = [
         "llama-3.3-70b-versatile",
-        "llama-3-70b-8192",
-        "mixtral-8x7b-32768",
         "llama-3.1-8b-instant",
     ]
     for gm in groq_models:
@@ -181,7 +176,7 @@ async def call_ai_agent(messages, temperature=0.1, timeout=30.0):
 
     # ── Tier 5: Mistral SDK (official client, free tier) ──
     if MISTRAL_API_KEY:
-        mistral_models = ["mistral-small-latest", "open-mistral-7b", "open-mixtral-8x7b"]
+        mistral_models = ["mistral-small-latest"]
         mistral_client = MistralClient(api_key=MISTRAL_API_KEY)
         for mm in mistral_models:
             try:
@@ -198,20 +193,6 @@ async def call_ai_agent(messages, temperature=0.1, timeout=30.0):
             except Exception as e:
                 print(f"[AI Tier-5] {mm} error: {e}")
                 continue
-
-    # ── Tier 6: Groq 8B last resort ──
-    try:
-        print("[AI Tier-6] Groq llama-3.1-8b-instant (last resort)")
-        response = await http_client.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-            json={"model": "llama-3.1-8b-instant", "messages": messages, "temperature": temperature},
-            timeout=timeout + 10,
-        )
-        if response.status_code < 400:
-            return response.json()
-    except Exception as e:
-        print(f"[AI Tier-6] Final fallback failed: {e}")
 
     raise HTTPException(status_code=503, detail="All AI models are currently unavailable. Please try again shortly.")
 
@@ -1900,6 +1881,8 @@ async def update_admin_profile_endpoint(update: AdminProfileUpdate):
     success = db_ops.update_admin_credentials(update.user_id, update.email, update.password)
     if success:
         return {"success": True, "message": "Profile updated successfully"}
+    raise HTTPException(status_code=400, detail="Failed to update admin profile")
+
 class AdminCreate(BaseModel):
     name: str
     email: str
@@ -2150,21 +2133,33 @@ async def report_dm_message_endpoint(msg_id: int, request: Request):
     db_ops.create_report(reporter_id, sender_id, -1, f"[DM Message] {reason}") # -1 indicates DM
     return {"success": True}
 
-# --- Location API ---
 
-@app.post("/api/location")
-async def update_location(update: LocationUpdate):
-    """Update user's live location"""
-    print(f"[LOCATION] Updating location for user {update.user_id}: {update.latitude}, {update.longitude}")
-    try:
-        success = db_ops.update_user_location(update.user_id, update.latitude, update.longitude)
-        if success:
-            return {"success": True}
-        print(f"[LOCATION ERROR] Database update failed for user {update.user_id}")
-        return JSONResponse(content={"success": False, "error": "Database update failed"}, status_code=500)
-    except Exception as e:
-        print(f"[LOCATION ERROR] Exception: {e}")
-        return JSONResponse(content={"success": False, "error": str(e)}, status_code=500)
+
+@app.post("/predict/disease")
+async def predict_disease_endpoint(file: UploadFile = File(...)):
+    """Non-diagnostic wellness screening notice (no fabricated medical diagnosis)."""
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Please upload a valid image file.")
+    return {
+        "predictions": [],
+        "primary_assessment": (
+            "No clinically validated diagnostic model is enabled in this build. "
+            "Standard photos cannot reliably diagnose diseases."
+        ),
+        "recommendations": [
+            "Book an appointment with a qualified physician for any symptoms or concerns.",
+            "Track blood pressure, blood sugar, and heart rate in the Vitals tab.",
+            "Follow your prescribed medication schedule carefully.",
+        ],
+        "confidence": 0,
+        "disclaimer": "For informational wellness tracking only — not a medical device or diagnostic tool.",
+    }
+
+
+@app.get("/admin/logs")
+def get_admin_logs_alias():
+    """Alias for /api/audit-logs expected by AuditLogs.tsx."""
+    return {"logs": db_ops.get_audit_logs()}
 
 
 if __name__ == "__main__":
