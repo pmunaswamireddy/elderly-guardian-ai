@@ -1,4 +1,4 @@
-<<<<<<< HEAD
+
 # 🏥 Elderly Guardian AI - Comprehensive Healthcare Assistant
 
 A cutting-edge, AI-powered healthcare monitoring system designed specifically for elderly users, featuring advanced facial analysis, voice recognition, disease prediction, and comprehensive health management.
@@ -279,7 +279,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 COPY backend/ ./
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8004"]
 ```
 
 ## 📊 Monitoring & Analytics

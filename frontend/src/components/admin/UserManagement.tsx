@@ -2,16 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Users, Search, UserX, UserCheck, Trash2, Loader2, Mail, Phone } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { AdminUsersResponse, ApiSuccessResponse, User } from '../../types';
 
 const UserManagement: React.FC = () => {
-    const [users, setUsers] = useState<any[]>([]);
+    const [users, setUsers] = useState<User[]>([]);
+    const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
 
     useEffect(() => {
-        fetch(`${API_BASE_URL}/admin/users`)
-            .then(res => res.json())
+        apiFetch<AdminUsersResponse>('/admin/users')
             .then(data => {
                 setUsers(data.users || []);
                 setIsLoading(false);
@@ -24,16 +25,10 @@ const UserManagement: React.FC = () => {
 
     const handleBan = (userId: number, currentBanned: boolean) => {
         const action = currentBanned ? 'unban' : 'ban';
-        const url = `${API_BASE_URL}/admin/users/${userId}/${action}?admin_id=1`;
-
-        const fetchOptions = {
+        apiFetch<ApiSuccessResponse>(`/admin/users/${userId}/${action}`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: action === 'ban' ? JSON.stringify({ days: 7, reason: "Administrative action" }) : undefined
-        };
-
-        fetch(url, fetchOptions)
-            .then(res => res.json())
+            json: action === 'ban' ? { days: 7, reason: 'Administrative action' } : undefined,
+        })
             .then(data => {
                 if (data.success) {
                     setUsers(prev => prev.map(u =>
@@ -47,16 +42,18 @@ const UserManagement: React.FC = () => {
     };
 
     const handleDelete = (userId: number) => {
-        if (!confirm("Are you sure you want to permanently delete this user? This action cannot be undone.")) return;
-
-        fetch(`${API_BASE_URL}/admin/users/${userId}?admin_id=1`, { method: 'DELETE' })
-            .then(res => res.json())
+        if (pendingDeleteId !== userId) {
+            setPendingDeleteId(userId);
+            return;
+        }
+        apiFetch<ApiSuccessResponse>(`/admin/users/${userId}`, { method: 'DELETE' })
             .then(data => {
                 if (data.success) {
                     setUsers(prev => prev.filter(u => u.id !== userId));
+                    setPendingDeleteId(null);
                 }
             })
-            .catch(err => console.error("Error deleting user:", err));
+            .catch(err => console.error('Error deleting user:', err));
     };
 
     const filteredUsers = users.filter(u =>
@@ -151,7 +148,7 @@ const UserManagement: React.FC = () => {
                                             </div>
                                         </td>
                                         <td className="px-8 py-6">
-                                            <p className="text-xs font-bold text-slate-400">{new Date(user.created_at).toLocaleDateString()}</p>
+                                            <p className="text-xs font-bold text-slate-400">{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</p>
                                         </td>
                                         <td className="px-8 py-6 text-right">
                                             <div className="flex items-center justify-end gap-2">

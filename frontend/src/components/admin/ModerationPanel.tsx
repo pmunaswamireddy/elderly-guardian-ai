@@ -1,22 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertCircle, User, MessageSquare, Shield, CheckCircle, Trash2, Loader2, Clock } from 'lucide-react';
-import { API_BASE_URL } from '../../config';
-import { cn } from '../../utils/cn';
+import { AlertCircle, User as UserIcon, MessageSquare, CheckCircle, Loader2, Clock } from 'lucide-react';
+import { apiFetch } from '../../lib/api';
+import type { AdminReportsResponse, Report, User } from '../../types';
 
-interface Report {
-    id: number;
-    reporter_id: number;
-    reporter_name: string;
-    reported_id: number;
-    reported_name: string;
-    channel_id: string;
-    channel_name: string;
-    reason: string;
-    timestamp: string;
-}
-
-const ModerationPanel: React.FC<{ currentUser: any }> = ({ currentUser }) => {
+const ModerationPanel: React.FC<{ currentUser?: User | null }> = ({ currentUser }) => {
     const [reports, setReports] = useState<Report[]>([]);
     const [isLoading, setIsLoading] = useState(true);
 
@@ -27,8 +15,7 @@ const ModerationPanel: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const fetchReports = async () => {
         setIsLoading(true);
         try {
-            const res = await fetch(`${API_BASE_URL}/admin/reports`);
-            const data = await res.json();
+            const data = await apiFetch<AdminReportsResponse>('/admin/reports');
             setReports(data.reports || []);
         } catch (err) {
             console.error("Moderation Error:", err);
@@ -40,20 +27,14 @@ const ModerationPanel: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const handleAction = async (id: number, action: 'dismiss' | 'ban', reportedId?: number) => {
         try {
             const endpoint = action === 'dismiss' ? 'dismiss' : 'resolve';
-            const adminId = currentUser?.id || 1;
-            const res = await fetch(`${API_BASE_URL}/admin/reports/${id}/${endpoint}?admin_id=${adminId}`, { method: 'POST' });
-
-            if (res.ok) {
-                if (action === 'ban' && reportedId) {
-                    // Also perform the ban
-                    await fetch(`${API_BASE_URL}/admin/users/${reportedId}/ban?admin_id=${adminId}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ reason: "Banned via moderation report", admin_id: adminId })
-                    });
-                }
-                setReports(prev => prev.filter(r => r.id !== id));
+            await apiFetch(`/admin/reports/${id}/${endpoint}`, { method: 'POST' });
+            if (action === 'ban' && reportedId) {
+                await apiFetch(`/admin/users/${reportedId}/ban`, {
+                    method: 'POST',
+                    json: { reason: 'Banned via moderation report', admin_id: currentUser?.id },
+                });
             }
+            setReports(prev => prev.filter(r => r.id !== id));
         } catch (err) {
             console.error("Action Error:", err);
         }
@@ -113,7 +94,7 @@ const ModerationPanel: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                     <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-1">Reporter</span>
                                                     <div className="flex items-center gap-2">
                                                         <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                                                            <User className="w-4 h-4 text-slate-500" />
+                                                            <UserIcon className="w-4 h-4 text-slate-500" />
                                                         </div>
                                                         <span className="font-black text-slate-800">{r.reporter_name}</span>
                                                     </div>
@@ -125,7 +106,7 @@ const ModerationPanel: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                     <span className="text-[10px] font-black uppercase text-red-400 tracking-widest mb-1">Reported User</span>
                                                     <div className="flex items-center gap-2">
                                                         <div className="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center text-red-500">
-                                                            <User className="w-4 h-4" />
+                                                            <UserIcon className="w-4 h-4" />
                                                         </div>
                                                         <span className="font-black text-red-600">{r.reported_name}</span>
                                                     </div>

@@ -1,52 +1,49 @@
 import React, { useEffect } from 'react';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { User } from '../types';
 
 interface LocationTrackerProps {
-    currentUser: any;
+  currentUser: User | null;
 }
 
 const LocationTracker: React.FC<LocationTrackerProps> = ({ currentUser }) => {
-    useEffect(() => {
-        if (!currentUser || !navigator.geolocation) return;
+  const isOptedIn = currentUser?.location_sharing_enabled === true;
+  const userId = currentUser?.id ?? currentUser?.user_id;
 
-        const sendLocation = async (lat: number, lng: number) => {
-            try {
-                await fetch(`${API_BASE_URL}/api/location`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: currentUser.id || currentUser.user_id,
-                        latitude: lat,
-                        longitude: lng
-                    })
-                });
-            } catch (e) {
-                console.error("Location update failed", e);
-            }
-        };
+  useEffect(() => {
+    if (!isOptedIn || !userId || typeof navigator === 'undefined' || !navigator.geolocation) {
+      return;
+    }
 
-        const watchId = navigator.geolocation.watchPosition(
-            (position) => {
-                const { latitude, longitude } = position.coords;
-                // Basic throttling or significant change check could go here
-                // For now, we trust the browser's watchPosition implementation
-                // and add a manual throttle if needed in production
-                sendLocation(latitude, longitude);
-            },
-            (error) => {
-                console.warn("Geolocation error:", error);
-            },
-            {
-                enableHighAccuracy: true,
-                timeout: 30000,
-                maximumAge: 1000 * 60 // Cache for 1 minute
-            }
-        );
+    const sendLocation = async (latitude: number, longitude: number) => {
+      try {
+        await apiFetch('/api/location', {
+          method: 'POST',
+          json: { user_id: userId, latitude, longitude },
+        });
+      } catch (e) {
+        console.warn('Location update failed:', e);
+      }
+    };
 
-        return () => navigator.geolocation.clearWatch(watchId);
-    }, [currentUser]);
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        void sendLocation(position.coords.latitude, position.coords.longitude);
+      },
+      (error) => {
+        console.warn('Geolocation error:', error.message);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 30000,
+        maximumAge: 60_000,
+      },
+    );
 
-    return null; // Headless component
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [isOptedIn, userId]);
+
+  return null;
 };
 
 export default LocationTracker;

@@ -3,35 +3,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Camera, RefreshCw, ShieldCheck, Activity, Heart, Droplet, Brain, Eye, CheckCircle } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { FaceAnalysisResult, FaceDetectionItem } from '../types';
 
 function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
 
-interface AnalysisResult {
-    status: string;
-    accuracy: number;
-    detections: {
-        fatigue: { level: string; confidence: number };
-        jaundice: { detected: boolean; confidence: number };
-        stress: { level: string; confidence: number };
-        dehydration: { detected: boolean; confidence: number };
-        anemia: { detected: boolean; confidence: number };
-    };
-    vitals_estimated: {
-        heart_rate: number;
-        blood_pressure: string;
-        oxygen_saturation: number;
-    };
-    summary: string;
-    recommendations: string[];
-}
-
 const FacialAnalysis: React.FC = () => {
     const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [result, setResult] = useState<AnalysisResult | null>(null);
+    const [result, setResult] = useState<FaceAnalysisResult | null>(null);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isStreaming, setIsStreaming] = useState(false);
     const [currentStep, setCurrentStep] = useState(0);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -58,6 +41,7 @@ const FacialAnalysis: React.FC = () => {
         setIsAnalyzing(true);
         setCurrentStep(0);
         setResult(null);
+        setErrorMessage(null);
 
         // Start camera stream
         try {
@@ -83,18 +67,20 @@ const FacialAnalysis: React.FC = () => {
                     const formData = new FormData();
                     formData.append('file', blob, 'face.jpg');
 
-                    const response = await fetch(`${API_BASE_URL}/analyze/face`, {
+                    const data = await apiFetch<FaceAnalysisResult>('/analyze/face', {
                         method: 'POST',
-                        body: formData
+                        body: formData,
                     });
-
-                    const data = await response.json();
-                    setResult(data);
+                    if (data && data.detections) {
+                        setResult(data);
+                    } else {
+                        setErrorMessage('Unexpected response from wellness scanner.');
+                    }
                 }
             }
         } catch (error) {
             console.error('Analysis failed:', error);
-            alert('Could not access camera or analysis failed. Please ensure camera permissions are granted.');
+            setErrorMessage(error instanceof Error ? error.message : 'Could not access camera or analysis failed. Please ensure camera permissions are granted.');
         } finally {
             setIsAnalyzing(false);
             setIsStreaming(false);
@@ -109,8 +95,8 @@ const FacialAnalysis: React.FC = () => {
     };
 
 
-    const getDetectionStatus = (detection: any) => {
-        if (typeof detection === 'object' && detection.detected !== undefined) {
+    const getDetectionStatus = (detection: FaceDetectionItem) => {
+        if ('detected' in detection) {
             return detection.detected ? 'warning' : 'good';
         }
         if (detection.level === 'Low' || detection.level === 'Minimal') return 'good';
@@ -131,9 +117,15 @@ const FacialAnalysis: React.FC = () => {
                     <h2 className="text-2xl font-black text-blue-600">Facial Health Analysis</h2>
                 </motion.div>
                 <p className="text-gray-600 max-w-2xl mx-auto">
-                    Advanced AI-powered facial analysis for comprehensive health monitoring and early detection.
+                    Wellness preview only — camera scans do not measure clinical vitals or diagnose medical conditions.
                 </p>
             </div>
+
+            {errorMessage && (
+                <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm font-semibold text-center">
+                    {errorMessage}
+                </div>
+            )}
 
             {/* Main Analysis Card */}
             <motion.div
@@ -324,10 +316,10 @@ const FacialAnalysis: React.FC = () => {
                                             </div>
                                             <div className="text-right">
                                                 <span className="text-sm font-bold text-gray-600">
-                                                    {'detected' in (detection as any) ? ((detection as any).detected ? 'Detected' : 'Not Detected') : (detection as any).level}
+                                                    {'detected' in detection ? (detection.detected ? 'Detected' : 'Not Detected') : detection.level}
                                                 </span>
                                                 <div className="text-xs text-gray-400">
-                                                    {Math.round((detection as any).confidence * 100)}% confidence
+                                                    {Math.round(detection.confidence * 100)}% confidence
                                                 </div>
                                             </div>
                                         </motion.div>

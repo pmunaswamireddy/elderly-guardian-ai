@@ -2,34 +2,30 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Users, Activity, ShieldCheck, Database, FileText } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { AdminAnalytics, AdminStats, AdminTask, AdminTasksResponse } from '../../types';
 import LiveUserMap from './LiveUserMap';
 import AdminProfile from './AdminProfile';
 
 const AdminOverview: React.FC = () => {
-    const [stats, setStats] = useState<any>(null);
+    const [stats, setStats] = useState<AdminStats | null>(null);
     const [analytics, setAnalytics] = useState<{ labels: string[], values: number[] }>({ labels: [], values: [] });
-    const [tasks, setTasks] = useState<any[]>([]);
+    const [tasks, setTasks] = useState<AdminTask[]>([]);
     const [activeTab, setActiveTab] = useState<'overview' | 'map' | 'profile'>('overview');
 
     useEffect(() => {
         // Fetch KPI stats
-        fetch(`${API_BASE_URL}/admin/stats`)
-            .then(res => res.json())
+        apiFetch<AdminStats>('/admin/stats')
             .then(data => setStats(data))
-            .catch(err => console.error("Error fetching stats:", err));
+            .catch(err => console.error('Error fetching stats:', err));
 
-        // Fetch analytics for charts
-        fetch(`${API_BASE_URL}/admin/analytics`)
-            .then(res => res.json())
+        apiFetch<AdminAnalytics>('/admin/analytics')
             .then(data => setAnalytics({ labels: data.labels || [], values: data.values || [] }))
-            .catch(err => console.error("Error fetching analytics:", err));
+            .catch(err => console.error('Error fetching analytics:', err));
 
-        // Fetch tasks
-        fetch(`${API_BASE_URL}/admin/tasks`)
-            .then(res => res.json())
+        apiFetch<AdminTasksResponse>('/admin/tasks')
             .then(data => setTasks(data.tasks || []))
-            .catch(err => console.error("Error fetching tasks:", err));
+            .catch(err => console.error('Error fetching tasks:', err));
     }, []);
 
     const kpiItems = [

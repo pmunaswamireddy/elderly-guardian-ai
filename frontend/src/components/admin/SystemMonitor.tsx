@@ -2,16 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cpu, Database, Network, Server, Thermometer, Zap, Clock, AlertTriangle, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { SystemMonitorStats } from '../../types';
 
 const SystemMonitor: React.FC = () => {
-    const [stats, setStats] = useState<any>(null);
+    const [stats, setStats] = useState<SystemMonitorStats | null>(null);
     const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
         const fetchStats = () => {
-            fetch(`${API_BASE_URL}/admin/monitor`)
-                .then(res => res.json())
+            apiFetch<SystemMonitorStats>('/admin/monitor')
                 .then(data => {
                     setStats(data);
                     setIsLoading(false);

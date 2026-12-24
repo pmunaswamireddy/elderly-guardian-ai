@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Cpu, Zap, Activity, Sparkles, ArrowRight, Loader2 } from 'lucide-react';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { EvolutionApplyResponse, EvolutionProposalsResponse } from '../../types';
 import { cn } from '../../utils/cn';
 
 interface Proposal {
     id: string;
     title: string;
     description: string;
-    type: 'UI' | 'Feature' | 'Performance';
-    difficulty: 'Low' | 'Medium' | 'High';
+    type: string;
+    difficulty: string;
     technical_blueprint?: string;
 }
 
@@ -26,8 +27,7 @@ const EvolutionCenter: React.FC = () => {
     const fetchProposals = async () => {
         setIsLoading(true);
         try {
-            const res = await fetch(`${API_BASE_URL}/api/evolution/proposals`);
-            const data = await res.json();
+            const data = await apiFetch<EvolutionProposalsResponse>('/api/evolution/proposals');
             setProposals(data.proposals || []);
         } catch (err) {
             console.error("Evolution Error:", err);
@@ -39,8 +39,7 @@ const EvolutionCenter: React.FC = () => {
     const handleApply = async (id: string) => {
         setIsApplying(id);
         try {
-            const res = await fetch(`${API_BASE_URL}/api/evolution/apply/${id}`, { method: 'POST' });
-            const data = await res.json();
+            const data = await apiFetch<EvolutionApplyResponse>(`/api/evolution/apply/${id}`, { method: 'POST' });
             if (data.success) {
                 // Remove the applied proposal
                 setTimeout(() => {

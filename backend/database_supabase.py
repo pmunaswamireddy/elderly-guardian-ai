@@ -1,7 +1,8 @@
 import os
 from typing import List, Dict, Optional
 from supabase import create_client, Client
-from datetime import datetime
+from datetime import datetime, timedelta
+from security import sanitize_postgrest_value, verify_password, hash_password
 
 # Load credentials from environment
 SUPABASE_URL = os.getenv("SUPABASE_URL")
@@ -19,12 +20,20 @@ class SupabaseDB:
     def authenticate_user(self, email: str, password: str) -> Optional[Dict]:
         if not self.active: return None
         # Note: In production, use Supabase Auth. For this migration, we check the 'users' table.
-        res = supabase.table("users").select("*").or_(f"email.eq.{email},name.eq.{email}").eq("password", password).execute()
+        safe = sanitize_postgrest_value(email)
+        res = supabase.table("users").select("*").or_(f"email.eq.{safe},name.eq.{safe}").limit(1).execute()
+        if not res.data:
+            return None
+        user = res.data[0]
+        if not verify_password(password, user.get("password")):
+            return None
+        user.pop("password", None)
+        return user
         return res.data[0] if res.data else None
 
     def create_user(self, name: str, email: str, password: str, phone: str = "") -> Optional[Dict]:
         if not self.active: return None
-        data = {"name": name, "email": email, "password": password, "phone": phone, "role": "user"}
+        data = {"name": name, "email": email, "password": hash_password(password), "phone": phone, "role": "user"}
         res = supabase.table("users").insert(data).execute()
         return res.data[0] if res.data else None
 

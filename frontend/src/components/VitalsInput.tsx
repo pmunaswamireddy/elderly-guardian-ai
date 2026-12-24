@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Heart, Droplet, Activity, Save, AlertCircle } from 'lucide-react';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { Vitals } from '../types';
 
 interface VitalsInputProps {
     isOpen: boolean;
     onClose: () => void;
     userId: number;
     onVitalsUpdated: () => void;
-    lastRecordedVitals?: any;
+    lastRecordedVitals?: Vitals;
 }
 
 const VitalsInput: React.FC<VitalsInputProps> = ({ isOpen, onClose, userId, onVitalsUpdated, lastRecordedVitals }) => {
@@ -29,16 +30,10 @@ const VitalsInput: React.FC<VitalsInputProps> = ({ isOpen, onClose, userId, onVi
         setError('');
 
         try {
-            const response = await fetch(`${API_BASE_URL}/api/vitals`, {
+            await apiFetch('/api/vitals', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    user_id: userId,
-                    ...form
-                })
+                json: { user_id: userId, ...form },
             });
-
-            if (!response.ok) throw new Error("Failed to save vitals");
 
             setSuccess(true);
             onVitalsUpdated();
@@ -54,8 +49,8 @@ const VitalsInput: React.FC<VitalsInputProps> = ({ isOpen, onClose, userId, onVi
                     notes: ''
                 });
             }, 2000);
-        } catch (err: any) {
-            setError(err.message || 'An error occurred');
+        } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : 'An error occurred');
         } finally {
             setLoading(false);
         }

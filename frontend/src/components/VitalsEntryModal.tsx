@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Heart, Droplet, Activity, Save, CheckCircle, Brain } from 'lucide-react';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { VitalsLegacyAnalysis, VitalsSaveResponse } from '../types';
 
 interface VitalsEntryModalProps {
     isOpen: boolean;
@@ -20,20 +21,18 @@ const VitalsEntryModal: React.FC<VitalsEntryModalProps> = ({ isOpen, onClose, us
         heart_rate: 72,
         notes: ''
     });
-    const [analysis, setAnalysis] = useState<any>(null);
+    const [analysis, setAnalysis] = useState<VitalsLegacyAnalysis | null>(null);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/api/vitals`, {
+            const data = await apiFetch<VitalsSaveResponse>('/api/vitals', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...vitals, user_id: userId })
+                json: { ...vitals, user_id: userId },
             });
-            const data = await response.json();
             if (data.success) {
-                setAnalysis(data.analysis);
+                setAnalysis(data.analysis ?? null);
                 setSuccess(true);
                 onSuccess();
                 setTimeout(() => {
@@ -43,7 +42,7 @@ const VitalsEntryModal: React.FC<VitalsEntryModalProps> = ({ isOpen, onClose, us
             }
         } catch (error) {
             console.error("Failed to save vitals:", error);
-            alert("Failed to save. Please check your connection.");
+            console.error("Failed to save vitals. Please check your connection.");
         } finally {
             setLoading(false);
         }

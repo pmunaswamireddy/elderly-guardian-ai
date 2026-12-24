@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import type { WindowWithBrowserAPIs } from '../types';
 
 interface UseAudioRecorderProps {
     onSilence?: () => void;
@@ -16,7 +17,7 @@ export const useAudioRecorder = ({
     const audioContextRef = useRef<AudioContext | null>(null);
     const analyserRef = useRef<AnalyserNode | null>(null);
     const chunksRef = useRef<Blob[]>([]);
-    const silenceTimerRef = useRef<any>(null);
+    const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const animationFrameRef = useRef<number | null>(null);
     const soundCountRef = useRef<number>(0); // Track sustained sound
 
@@ -28,8 +29,12 @@ export const useAudioRecorder = ({
             console.log('[AudioRecorder] Microphone access granted!');
 
             // Audio Context for VAD
-            const AudioContext = (window.AudioContext || (window as any).webkitAudioContext);
-            audioContextRef.current = new AudioContext();
+            const AudioContextCtor =
+                window.AudioContext || (window as WindowWithBrowserAPIs).webkitAudioContext;
+            if (!AudioContextCtor) {
+                throw new Error('Web Audio API is not supported in this browser.');
+            }
+            audioContextRef.current = new AudioContextCtor();
             const source = audioContextRef.current.createMediaStreamSource(stream);
             const analyser = audioContextRef.current.createAnalyser();
             analyser.fftSize = 256;
@@ -103,9 +108,18 @@ export const useAudioRecorder = ({
                 mediaRecorderRef.current.onstop = () => {
                     const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
                     // Cleanup
-                    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
-                    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-                    if (audioContextRef.current) audioContextRef.current.close();
+                    if (animationFrameRef.current) {
+                        cancelAnimationFrame(animationFrameRef.current);
+                        animationFrameRef.current = null;
+                    }
+                    if (silenceTimerRef.current) {
+                        clearTimeout(silenceTimerRef.current);
+                        silenceTimerRef.current = null;
+                    }
+                    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+                        void audioContextRef.current.close();
+                        audioContextRef.current = null;
+                    }
 
                     // Stop tracks
                     mediaRecorderRef.current?.stream.getTracks().forEach(track => track.stop());

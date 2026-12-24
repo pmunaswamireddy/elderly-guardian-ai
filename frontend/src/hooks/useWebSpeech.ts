@@ -1,4 +1,10 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
+import type {
+    SpeechRecognitionErrorEventLike,
+    SpeechRecognitionEventLike,
+    SpeechRecognitionInstance,
+    WindowWithBrowserAPIs,
+} from '../types';
 
 // Language code mapping for Web Speech API
 const langCodeMap: Record<string, string> = {
@@ -26,14 +32,19 @@ interface UseWebSpeechOptions {
 export const useWebSpeech = (options: UseWebSpeechOptions) => {
     const [isListening, setIsListening] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const recognitionRef = useRef<any>(null);
+    const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
     const optionsRef = useRef(options);
-    optionsRef.current = options;
+
+    useEffect(() => {
+        optionsRef.current = options;
+    }, [options]);
 
     const startListening = useCallback(() => {
         // Check browser support
-        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (!SpeechRecognition) {
+        const speechWindow = window as WindowWithBrowserAPIs;
+        const SpeechRecognitionCtor =
+            speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+        if (!SpeechRecognitionCtor) {
             const errMsg = "Web Speech API not supported. Please use Chrome or Edge.";
             setError(errMsg);
             optionsRef.current.onError?.(errMsg);
@@ -44,10 +55,12 @@ export const useWebSpeech = (options: UseWebSpeechOptions) => {
         if (recognitionRef.current) {
             try {
                 recognitionRef.current.stop();
-            } catch (e) { }
+            } catch (err) {
+                console.debug('[WebSpeech] Stop previous recognition ignored:', err);
+            }
         }
 
-        const recognition = new SpeechRecognition();
+        const recognition = new SpeechRecognitionCtor();
         recognitionRef.current = recognition;
 
         // Configure
@@ -67,7 +80,7 @@ export const useWebSpeech = (options: UseWebSpeechOptions) => {
             optionsRef.current.onListeningChange?.(true);
         };
 
-        recognition.onresult = (event: any) => {
+        recognition.onresult = (event: SpeechRecognitionEventLike) => {
             let finalTranscript = '';
             let interimTranscript = '';
 
@@ -88,7 +101,7 @@ export const useWebSpeech = (options: UseWebSpeechOptions) => {
             }
         };
 
-        recognition.onerror = (event: any) => {
+        recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
             console.error('[WebSpeech] Error:', event.error);
             let errMsg = event.error;
 
@@ -112,8 +125,8 @@ export const useWebSpeech = (options: UseWebSpeechOptions) => {
 
         try {
             recognition.start();
-        } catch (e) {
-            console.error('[WebSpeech] Start error:', e);
+        } catch (err) {
+            console.error('[WebSpeech] Start error:', err);
         }
     }, []);
 
@@ -121,7 +134,9 @@ export const useWebSpeech = (options: UseWebSpeechOptions) => {
         if (recognitionRef.current) {
             try {
                 recognitionRef.current.stop();
-            } catch (e) { }
+            } catch (err) {
+                console.debug('[WebSpeech] Stop recognition ignored:', err);
+            }
         }
         setIsListening(false);
         optionsRef.current.onListeningChange?.(false);

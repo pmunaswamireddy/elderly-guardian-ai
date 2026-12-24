@@ -2,15 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Shield, Clock, User, HardDrive, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { AuditLog, AuditLogsResponse } from '../../types';
 
 const AuditLogs: React.FC = () => {
-    const [logs, setLogs] = useState<any[]>([]);
+    const [logs, setLogs] = useState<AuditLog[]>([]);
     const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
-        fetch(`${API_BASE_URL}/admin/logs`)
-            .then(res => res.json())
+        apiFetch<AuditLogsResponse>('/admin/logs')
             .then(data => {
                 setLogs(data.logs || []);
                 setIsLoading(false);

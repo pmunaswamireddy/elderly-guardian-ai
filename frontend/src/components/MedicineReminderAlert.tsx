@@ -1,9 +1,10 @@
 import React from 'react';
+import type { Medicine } from '../types';
 import { motion } from 'framer-motion';
 import { Pill, X, Check, Clock, AlertCircle } from 'lucide-react';
 
 interface MedicineReminderAlertProps {
-    medicine: any;
+    medicine: Medicine | null;
     onClose: () => void;
     onMarkAsTaken: (id: number) => void;
     onReplay?: () => void;

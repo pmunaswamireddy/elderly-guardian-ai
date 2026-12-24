@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Save, Globe, Palette, Shield, Zap, Mail, Link as LinkIcon, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { ApiSuccessResponse, SiteSettings } from '../../types';
 
 const SystemSettings: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'branding' | 'security' | 'integrations'>('branding');
-    const [settings, setSettings] = useState<any>(null);
+    const [settings, setSettings] = useState<SiteSettings | null>(null);
+    const [saveMessage, setSaveMessage] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
 
     useEffect(() => {
-        fetch(`${API_BASE_URL}/admin/settings`)
-            .then(res => res.json())
+        apiFetch<SiteSettings>('/admin/settings')
             .then(data => {
                 setSettings(data);
                 setIsLoading(false);
@@ -24,18 +25,18 @@ const SystemSettings: React.FC = () => {
 
     const handleSave = () => {
         setIsSaving(true);
-        fetch(`${API_BASE_URL}/admin/settings?admin_id=1`, {
+        if (!settings) { setIsSaving(false); return; }
+        setSaveMessage(null);
+        apiFetch<ApiSuccessResponse>('/admin/settings', {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+            json: {
                 branding: settings.branding,
-                config: settings.config
-            })
+                config: settings.config,
+            },
         })
-            .then(res => res.json())
             .then(data => {
                 if (data.success) {
-                    alert("Settings saved successfully!");
+                    setSaveMessage('Settings saved successfully!');
                 }
                 setIsSaving(false);
             })
@@ -45,17 +46,17 @@ const SystemSettings: React.FC = () => {
             });
     };
 
-    const updateBranding = (field: string, value: any) => {
-        setSettings((prev: any) => ({
-            ...prev,
-            branding: { ...prev.branding, [field]: value }
+    const updateBranding = (field: string, value: string) => {
+        setSettings((prev) => ({
+            branding: { ...(prev?.branding || {}), [field]: value },
+            config: prev?.config || {},
         }));
     };
 
-    const updateConfig = (field: string, value: any) => {
-        setSettings((prev: any) => ({
-            ...prev,
-            config: { ...prev.config, [field]: value }
+    const updateConfig = (field: string, value: boolean) => {
+        setSettings((prev) => ({
+            branding: prev?.branding || {},
+            config: { ...(prev?.config || {}), [field]: value },
         }));
     };
 
@@ -82,7 +83,13 @@ const SystemSettings: React.FC = () => {
                         <Loader2 className="w-12 h-12 text-sapphire-600 animate-spin" />
                     </div>
                 )}
-                {/* Navigation Sidebar */}
+                {saveMessage && (
+                <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-sm font-bold">
+                    {saveMessage}
+                </div>
+            )}
+
+            {/* Navigation Sidebar */}
                 <div className="w-64 space-y-2">
                     {[
                         { id: 'branding', label: 'Branding', icon: Palette },
@@ -91,7 +98,7 @@ const SystemSettings: React.FC = () => {
                     ].map(tab => (
                         <button
                             key={tab.id}
-                            onClick={() => setActiveTab(tab.id as any)}
+                            onClick={() => setActiveTab(tab.id as 'branding' | 'security' | 'integrations')}
                             className={cn(
                                 "w-full flex items-center gap-4 px-6 py-4 rounded-2xl font-black transition-all",
                                 activeTab === tab.id ? "bg-white text-sapphire-600 shadow-xl" : "text-slate-400 hover:text-slate-600 hover:bg-slate-50"

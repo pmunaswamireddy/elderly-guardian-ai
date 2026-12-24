@@ -1,12 +1,13 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bell, Pill, Calendar, Activity } from 'lucide-react';
 import { cn } from '../utils/cn';
+import type { Appointment, Medicine } from '../types';
 
 interface NotificationDropdownProps {
     isOpen: boolean;
     onClose: () => void;
-    medicines: any[]; // Assuming Medicine type structure
-    appointments?: any[];
+    medicines: Medicine[];
+    appointments?: Appointment[];
     vitalsCheckedToday: boolean;
     isSimpleMode: boolean;
 }

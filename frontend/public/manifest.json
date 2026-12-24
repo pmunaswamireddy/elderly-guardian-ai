@@ -1,0 +1,17 @@
+{
+  "name": "Elderly Guardian AI",
+  "short_name": "Guardian AI",
+  "description": "Voice-enabled medication reminders, vitals tracking, prescription scanning, and caregiver community support.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f0f4f9",
+  "theme_color": "#0f52ba",
+  "icons": [
+    {
+      "src": "/vite.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

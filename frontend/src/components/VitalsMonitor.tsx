@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Heart, Droplet, Activity, Calendar, TrendingUp, TrendingDown, Minus } from 'lucide-react';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { VitalsHistoryResponse } from '../types';
 
 interface VitalsRecord {
     bp_systolic: number;
@@ -23,8 +24,7 @@ const VitalsMonitor: React.FC<VitalsMonitorProps> = ({ userId }) => {
     useEffect(() => {
         const fetchHistory = async () => {
             try {
-                const response = await fetch(`${API_BASE_URL}/api/vitals/history?user_id=${userId}&days=30`);
-                const data = await response.json();
+                const data = await apiFetch<VitalsHistoryResponse>('/api/vitals/history', { params: { user_id: userId, days: 30 } });
                 if (data.history) {
                     setHistory(data.history);
                 }

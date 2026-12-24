@@ -1,25 +1,13 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Camera, Upload, Brain, AlertTriangle, CheckCircle, Activity, Shield } from 'lucide-react';
-import { API_BASE_URL } from '../config';
-
-interface Prediction {
-  condition: string;
-  probability: number;
-  severity: 'Low' | 'Mild' | 'Moderate' | 'High';
-}
-
-interface AnalysisResult {
-  predictions: Prediction[];
-  primary_assessment: string;
-  recommendations: string[];
-  confidence: number;
-  disclaimer: string;
-}
+import { apiFetch } from '../lib/api';
+import type { DiseasePredictionResult } from '../types';
 
 const DiseasePrediction: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [result, setResult] = useState<DiseasePredictionResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
 
@@ -36,20 +24,23 @@ const DiseasePrediction: React.FC = () => {
     if (!selectedFile) return;
 
     setIsAnalyzing(true);
+    setErrorMessage(null);
     try {
       const formData = new FormData();
       formData.append('file', selectedFile);
 
-      const response = await fetch(`${API_BASE_URL}/predict/disease`, {
+      const data = await apiFetch<DiseasePredictionResult>('/predict/disease', {
         method: 'POST',
-        body: formData
+        body: formData,
       });
-
-      const data = await response.json();
-      setResult(data);
+      if (data && Array.isArray(data.predictions)) {
+        setResult(data);
+      } else {
+        setErrorMessage('Unexpected response from screening service.');
+      }
     } catch (error) {
       console.error('Disease prediction failed:', error);
-      alert('Analysis failed. Please try again with a clearer image.');
+      setErrorMessage(error instanceof Error ? error.message : 'Analysis failed. Please try again with a clearer image.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -80,9 +71,15 @@ const DiseasePrediction: React.FC = () => {
           <h2 className="text-2xl font-black gradient-text">AI Disease Prediction</h2>
         </motion.div>
         <p className="text-gray-600 max-w-2xl mx-auto">
-          Advanced facial analysis for early disease detection. Our AI analyzes facial markers to predict potential health conditions.
+          Informational wellness screening only — not a medical device or diagnostic tool. Consult a doctor for medical advice.
         </p>
       </div>
+
+      {errorMessage && (
+        <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm font-semibold text-center">
+          {errorMessage}
+        </div>
+      )}
 
       {/* Upload Section */}
       {!result && (

@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
     email TEXT UNIQUE,
-    password TEXT DEFAULT 'password',
+    password TEXT NOT NULL,
     phone TEXT,
     role TEXT DEFAULT 'user',
     banned_until TEXT,
@@ -22,8 +22,10 @@ CREATE TABLE IF NOT EXISTS users (
     ai_always_active BOOLEAN DEFAULT TRUE,
     ai_voice_model TEXT DEFAULT 'edge-neural',
     ai_voice_pitch DOUBLE PRECISION DEFAULT 1.0,
-    ai_voice_clarity DOUBLE PRECISION DEFAULT 1.0,
-    ai_language TEXT DEFAULT 'en'
+    ai_voice_clarity DOUBLE PRECISION DEFAULT 0.85,
+    ai_language TEXT DEFAULT 'en',
+    location_sharing_enabled BOOLEAN DEFAULT FALSE,
+    simple_mode BOOLEAN DEFAULT TRUE
 );
 
 -- 2. Medicines Table
@@ -45,7 +47,7 @@ CREATE TABLE IF NOT EXISTS medicines (
 CREATE TABLE IF NOT EXISTS medicine_history (
     id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-    medicine_id INTEGER REFERENCES medicines(id) ON DELETE CASCADE,
+    medicine_id INTEGER REFERENCES medicines(id) ON DELETE SET NULL,
     medicine_name TEXT,
     status TEXT DEFAULT 'taken',
     taken_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -127,10 +129,9 @@ CREATE TABLE IF NOT EXISTS channel_roles (
     UNIQUE(channel_id, user_id)
 );
 
--- 11. User Locations Table
+-- 11. User Locations Table (UNIQUE user_id required for upsert on_conflict)
 CREATE TABLE IF NOT EXISTS user_locations (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,
     status TEXT DEFAULT 'active',
@@ -147,17 +148,80 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Default Channels
-INSERT INTO channels (id, name, type, is_protected) VALUES 
+-- 13. Channel Whitelist, Bans & Reports
+CREATE TABLE IF NOT EXISTS channel_whitelist (
+    id SERIAL PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(channel_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS channel_bans (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    reason TEXT,
+    banned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS reported_users (
+    id SERIAL PRIMARY KEY,
+    reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reported_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    channel_id TEXT,
+    reason TEXT,
+    status TEXT DEFAULT 'pending',
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 14. Admin CMS, Media & Site Settings
+CREATE TABLE IF NOT EXISTS content (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    type TEXT DEFAULT 'article',
+    author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT DEFAULT 'published',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS media (
+    id SERIAL PRIMARY KEY,
+    filename TEXT NOT NULL,
+    url TEXT NOT NULL,
+    file_type TEXT,
+    size INTEGER,
+    uploader_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    branding_json TEXT DEFAULT '{}',
+    system_config_json TEXT DEFAULT '{}',
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Default Channels & Site Settings
+INSERT INTO channels (id, name, type, is_protected) VALUES
 ('general', 'general-chat', 'text', TRUE),
 ('medicine', 'medicine-help', 'text', TRUE),
 ('doctors', 'ask-a-doctor', 'text', TRUE),
 ('announcements', 'announcements', 'text', TRUE)
 ON CONFLICT (id) DO NOTHING;
 
--- 13. Performance Indexes for Massive Scale (Millions of Users)
+INSERT INTO site_settings (id, branding_json, system_config_json)
+VALUES (1, '{}', '{}')
+ON CONFLICT (id) DO NOTHING;
+
+-- 15. Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_name ON users(name);
-CREATE INDEX IF NOT EXISTS idx_chat_channel ON chat_messages(channel);
-CREATE INDEX IF NOT EXISTS idx_vitals_user_id ON vitals(user_id);
+CREATE INDEX IF NOT EXISTS idx_chat_channel ON chat_messages(channel, timestamp);
+CREATE INDEX IF NOT EXISTS idx_vitals_user_id ON vitals(user_id, recorded_at);
 CREATE INDEX IF NOT EXISTS idx_medicines_user_id ON medicines(user_id);
+CREATE INDEX IF NOT EXISTS idx_history_user_id ON medicine_history(user_id, taken_at);
+CREATE INDEX IF NOT EXISTS idx_appointments_user_id ON appointments(user_id, date);

@@ -1,8 +1,32 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, MessageSquare, Hash, Settings, Plus, Gift, Smile, Search, Bell, BellOff, Users, Trash2, AlertTriangle, ShieldAlert, Reply, ArrowDown, Menu, Lock, Ban, Edit3, Calendar, Sun, Moon } from 'lucide-react';
-import { API_BASE_URL } from '../config';
+import { API_BASE_URL, wsUrl } from '../config';
+import { ApiError, apiFetch, getAuthToken } from '../lib/api';
 import { cn } from '../utils/cn';
+import type { AuditLog, ChatContextMenuState, ChatWebSocketEvent, ChannelsListResponse, User } from '../types';
+
+interface ChatFetchResponse {
+    ok: boolean;
+    status: number;
+    json: () => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+async function chatFetch(url: string, init?: RequestInit): Promise<ChatFetchResponse> {
+    try {
+        const data = await apiFetch<unknown>(url, init);
+        return { ok: true, status: 200, json: async () => data };
+    } catch (err) {
+        if (err instanceof ApiError) {
+            return {
+                ok: false,
+                status: err.status,
+                json: async () => (err.data ?? { detail: err.detail }),
+            };
+        }
+        throw err;
+    }
+}
 
 interface ChatMessage {
     id: number;
@@ -11,21 +35,21 @@ interface ChatMessage {
     message: string;
     timestamp: string;
     channel?: string;
-    reply_to_id?: number;
-    attachment_url?: string;
-    attachment_type?: string;
+    reply_to_id?: number | null;
+    attachment_url?: string | null;
+    attachment_type?: string | null;
     is_deleted?: number;
 }
 
 interface Channel {
     id: string;
     name: string;
-    type: 'text' | 'voice';
+    type: 'text' | 'voice' | string;
     is_protected: boolean;
     read_only: boolean;
     whitelisted_users?: number[];
-    last_message_at?: string; // New field from backend
-    last_message_by?: number; // Sender ID of last message
+    last_message_at?: string | null; // New field from backend
+    last_message_by?: number | null; // Sender ID of last message
 }
 
 interface ReportedUser {
@@ -44,10 +68,11 @@ interface CommunityUser {
     id: number;
     name: string;
     role: string;
-    banned_until?: string;
+    banned_until?: string | null;
+    ban_reason?: string | null;
     is_banned_in_channel?: boolean;
-    channel_ban_reason?: string;
-    avatar_url?: string;
+    channel_ban_reason?: string | null;
+    avatar_url?: string | null;
 }
 
 interface DMConversation {
@@ -74,7 +99,7 @@ interface DMMessage {
     is_deleted?: number;
 }
 
-const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
+const CommunityChat: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [channels, setChannels] = useState<Channel[]>([]);
     const [onlineUsers, setOnlineUsers] = useState<CommunityUser[]>([]);
@@ -86,7 +111,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const [newChannelName, setNewChannelName] = useState('');
     const [newChannelReadOnly, setNewChannelReadOnly] = useState(false); // New state for creation
     const [editChannel, setEditChannel] = useState<Channel | null>(null); // New state for editing
-    const [contextMenu, setContextMenu] = useState<{ x: number, y: number, type: 'user' | 'message' | 'channel', data: any } | null>(null);
+    const [contextMenu, setContextMenu] = useState<ChatContextMenuState | null>(null);
 
     // Direct Messages State
     const [viewMode, setViewMode] = useState<'channels' | 'dms'>('channels');
@@ -125,8 +150,11 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const handleBanUser = (userId: number) => {
         const user = onlineUsers.find(u => u.id === userId) || reports.find(r => r.reported_id === userId);
         if (!user) return;
-        // @ts-ignore
-        setBanCandidate(user.reporter_name ? { id: user.reported_id, name: user.reported_name } : user);
+        if ('reporter_name' in user) {
+            setBanCandidate({ id: user.reported_id, name: user.reported_name, role: 'user' });
+        } else {
+            setBanCandidate(user);
+        }
         setShowBanModal(true);
         setShowReportsList(false); // Close reports if open
     };
@@ -135,7 +163,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         if (!banCandidate) return;
         try {
             if (isGlobalBan) {
-                await fetch(`${API_BASE_URL}/admin/users/${banCandidate.id}/ban`, {
+                await chatFetch(`${API_BASE_URL}/admin/users/${banCandidate.id}/ban`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -145,7 +173,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                 });
                 showToast(`User ${banCandidate.name} has been globally banned.`, 'success');
             } else {
-                await fetch(`${API_BASE_URL}/api/channels/${activeChannel}/ban`, {
+                await chatFetch(`${API_BASE_URL}/api/channels/${activeChannel}/ban`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -199,7 +227,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const [reportingUser, setReportingUser] = useState<CommunityUser | null>(null); // User being reported
     const [reports, setReports] = useState<ReportedUser[]>([]);
 
-    const [auditLogs, setAuditLogs] = useState<any[]>([]);
+    const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
 
     // Ban Logic
     const [showBanModal, setShowBanModal] = useState(false);
@@ -287,7 +315,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const channelTimestampsRef = useRef<Record<string, string>>({});
 
     const fetchChannels = () => {
-        return fetch(`${API_BASE_URL}/api/channels`)
+        return chatFetch(`${API_BASE_URL}/api/channels`)
             .then(res => res.json())
             .then(data => {
                 const newChannels = data.channels || [];
@@ -329,8 +357,8 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         if (!currentUser) return;
         try {
             const [rolesRes, myRoleRes] = await Promise.all([
-                fetch(`${API_BASE_URL}/api/channels/${channelId}/roles`),
-                fetch(`${API_BASE_URL}/api/channels/${channelId}/roles/${currentUser.id}`)
+                chatFetch(`${API_BASE_URL}/api/channels/${channelId}/roles`),
+                chatFetch(`${API_BASE_URL}/api/channels/${channelId}/roles/${currentUser.id}`)
             ]);
             const rolesData = await rolesRes.json();
             const myRoleData = await myRoleRes.json();
@@ -343,7 +371,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const assignRole = async (userId: number, role: string) => {
         if (!currentUser) return;
-        await fetch(`${API_BASE_URL}/api/channels/${activeChannel}/roles?requester_id=${currentUser.id}`, {
+        await chatFetch(`${API_BASE_URL}/api/channels/${activeChannel}/roles?requester_id=${currentUser.id}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ user_id: userId, role })
@@ -353,35 +381,35 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const removeRole = async (userId: number) => {
         if (!currentUser) return;
-        await fetch(`${API_BASE_URL}/api/channels/${activeChannel}/roles/${userId}?requester_id=${currentUser.id}`, {
+        await chatFetch(`${API_BASE_URL}/api/channels/${activeChannel}/roles/${userId}?requester_id=${currentUser.id}`, {
             method: 'DELETE'
         });
         fetchChannelRoles(activeChannel);
     };
 
     const fetchUsers = () => {
-        fetch(`${API_BASE_URL}/api/users?channel_id=${activeChannel}`)
+        chatFetch(`${API_BASE_URL}/api/users?channel_id=${activeChannel}`)
             .then(res => res.json())
             .then(data => setOnlineUsers(data.users || []))
             .catch(err => console.error("Users Error:", err));
     };
 
     const fetchAuditLogs = () => {
-        fetch(`${API_BASE_URL}/api/audit-logs`)
+        chatFetch(`${API_BASE_URL}/api/audit-logs`)
             .then(res => res.json())
             .then(data => setAuditLogs(data.logs || []));
     };
 
     const fetchBannedChannels = () => {
         if (!currentUser) return;
-        fetch(`${API_BASE_URL}/api/users/${currentUser.id}/channel-bans`)
+        chatFetch(`${API_BASE_URL}/api/users/${currentUser.id}/channel-bans`)
             .then(res => res.json())
             .then(data => setBannedChannels(data.banned_channels || {}));
     };
 
     const fetchUserBanStatus = () => {
         if (!currentUser) return;
-        fetch(`${API_BASE_URL}/api/users/${currentUser.id}/status`)
+        chatFetch(`${API_BASE_URL}/api/users/${currentUser.id}/status`)
             .then(res => res.json())
             .then(data => setUserBanStatus({ banned_until: data.banned_until, ban_reason: data.ban_reason, avatar_url: data.avatar_url }))
             .catch(err => console.error("Ban status fetch error:", err));
@@ -390,7 +418,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const handleAvatarSelect = async (avatarUrl: string) => {
         if (!currentUser) return;
         try {
-            await fetch(`${API_BASE_URL}/api/users/${currentUser.id}/avatar`, {
+            await chatFetch(`${API_BASE_URL}/api/users/${currentUser.id}/avatar`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ avatar_url: avatarUrl })
@@ -399,7 +427,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             setShowAvatarModal(false);
             showToast('Avatar updated!', 'success');
             fetchUsers();
-        } catch (e) {
+        } catch {
             showToast('Failed to update avatar', 'error');
         }
     };
@@ -417,13 +445,13 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         try {
             const formData = new FormData();
             formData.append('file', file);
-            const uploadRes = await fetch(`${API_BASE_URL}/api/upload`, { method: 'POST', body: formData });
+            const uploadRes = await chatFetch(`${API_BASE_URL}/api/upload`, { method: 'POST', body: formData });
             const uploadData = await uploadRes.json();
 
             if (uploadData.url) {
                 await handleAvatarSelect(uploadData.url);
             }
-        } catch (e) {
+        } catch {
             showToast('Failed to upload avatar', 'error');
         } finally {
             setIsUploadingAvatar(false);
@@ -482,13 +510,13 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
             const formData = new FormData();
             formData.append('file', blob, 'camera_avatar.png');
-            const uploadRes = await fetch(`${API_BASE_URL}/api/upload`, { method: 'POST', body: formData });
+            const uploadRes = await chatFetch(`${API_BASE_URL}/api/upload`, { method: 'POST', body: formData });
             const uploadData = await uploadRes.json();
 
             if (uploadData.url) {
                 await handleAvatarSelect(uploadData.url);
             }
-        } catch (e) {
+        } catch {
             showToast('Failed to save photo', 'error');
         } finally {
             setIsUploadingAvatar(false);
@@ -501,7 +529,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const fetchDMConversations = () => {
         if (!currentUser) return;
-        fetch(`${API_BASE_URL}/api/dm/conversations/${currentUser.id}`)
+        chatFetch(`${API_BASE_URL}/api/dm/conversations/${currentUser.id}`)
             .then(res => res.json())
             .then(data => {
                 const convs = data.conversations || [];
@@ -529,7 +557,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const fetchDMHistory = (otherUserId: number) => {
         if (!currentUser) return;
-        fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/messages/${otherUserId}`)
+        chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/messages/${otherUserId}`)
             .then(res => res.json())
             .then(data => {
                 const msgs = data.messages || [];
@@ -549,7 +577,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const checkBlockStatus = async (otherId: number) => {
         if (!currentUser) return;
         try {
-            const res = await fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/is-blocked/${otherId}`);
+            const res = await chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/is-blocked/${otherId}`);
             const data = await res.json();
             setIsCurrentDMBlocked(data.blocked);
         } catch (e) {
@@ -560,7 +588,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const fetchBlockedUsers = async () => {
         if (!currentUser) return;
         try {
-            const res = await fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/blocks`);
+            const res = await chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/blocks`);
             const data = await res.json();
             setBlockedByMe(data.blocked_ids || []);
         } catch (e) {
@@ -571,11 +599,11 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const handleBlockUser = async (targetId: number) => {
         if (!currentUser) return;
         try {
-            await fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/block/${targetId}`, { method: 'POST' });
+            await chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/block/${targetId}`, { method: 'POST' });
             showToast('User blocked', 'success');
             fetchBlockedUsers();
             if (activeDM?.user_id === targetId) checkBlockStatus(targetId);
-        } catch (e) {
+        } catch {
             showToast('Failed to block user', 'error');
         }
     };
@@ -583,11 +611,11 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const handleUnblockUserDM = async (targetId: number) => {
         if (!currentUser) return;
         try {
-            await fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/block/${targetId}`, { method: 'DELETE' });
+            await chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/block/${targetId}`, { method: 'DELETE' });
             showToast('User unblocked', 'success');
             fetchBlockedUsers();
             if (activeDM?.user_id === targetId) checkBlockStatus(targetId);
-        } catch (e) {
+        } catch {
             showToast('Failed to unblock user', 'error');
         }
     };
@@ -595,7 +623,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
     const sendDMMessage = async (receiverId: number, message: string, attachmentUrl?: string, attachmentType?: string) => {
         if (!currentUser || (!message.trim() && !attachmentUrl)) return;
         try {
-            const res = await fetch(`${API_BASE_URL}/api/dm/${currentUser.id}/send/${receiverId}`, {
+            const res = await chatFetch(`${API_BASE_URL}/api/dm/${currentUser.id}/send/${receiverId}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -613,7 +641,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                 showToast(data.error || 'Failed to send DM', 'error');
                 return false;
             }
-        } catch (e) {
+        } catch {
             showToast('Failed to send DM', 'error');
             return false;
         }
@@ -624,7 +652,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         setContextMenu(null); // Close menu immediately
 
         askConfirm("Are you sure you want to clear this entire conversation? This cannot be undone.", () => {
-            fetch(`${API_BASE_URL}/api/dm/clear`, {
+            chatFetch(`${API_BASE_URL}/api/dm/clear`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ user_id: currentUser.id, other_id: otherId })
@@ -653,7 +681,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             user_id: userId,
             name: user.name,
             role: user.role,
-            avatar_url: user.avatar_url,
+            avatar_url: user.avatar_url ?? undefined,
             last_message_at: (user as DMConversation).last_message_at || new Date().toISOString(),
             unread_count: (user as DMConversation).unread_count || 0
         };
@@ -666,7 +694,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
 
     const fetchHistory = () => {
-        fetch(`${API_BASE_URL}/api/chat/history?channel=${activeChannel}`)
+        chatFetch(`${API_BASE_URL}/api/chat/history?channel=${activeChannel}`)
             .then(res => res.json())
             .then(data => {
                 const msgs = data.history || [];
@@ -729,9 +757,80 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             fetchBlockedUsers();
         }
         poll();
-        const interval = setInterval(poll, 3000);
+        const interval = setInterval(poll, 10000);
         return () => clearInterval(interval);
-    }, [activeChannel, activeDM, viewMode, messages, isMuted, currentUser]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeChannel, activeDM, viewMode, currentUser?.id]);
+
+    // Real-time WebSocket updates for active community channel with reconnect fallback
+    useEffect(() => {
+        if (viewMode === 'dms' || !activeChannel) return;
+        const token = getAuthToken();
+        if (!token) return;
+
+        let disposed = false;
+        let socket: WebSocket | null = null;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        let pingTimer: ReturnType<typeof setInterval> | null = null;
+
+        const connect = () => {
+            if (disposed) return;
+            try {
+                const endpoint = `${wsUrl(`/ws/chat/${encodeURIComponent(activeChannel)}`)}?token=${encodeURIComponent(token)}`;
+                socket = new WebSocket(endpoint);
+
+                socket.onopen = () => {
+                    pingTimer = setInterval(() => {
+                        if (socket?.readyState === WebSocket.OPEN) socket.send('ping');
+                    }, 25000);
+                };
+
+                socket.onmessage = (evt) => {
+                    if (evt.data === 'pong') return;
+                    try {
+                        const event = JSON.parse(String(evt.data)) as ChatWebSocketEvent;
+                        if (event.type === 'new_message') {
+                            setMessages((prev) =>
+                                prev.some((m) => m.id === event.message.id) ? prev : [...prev, event.message]
+                            );
+                        } else if (event.type === 'edit_message') {
+                            setMessages((prev) =>
+                                prev.map((m) => (m.id === event.id ? { ...m, message: event.message } : m))
+                            );
+                        } else if (event.type === 'delete_message') {
+                            setMessages((prev) =>
+                                prev.map((m) => (m.id === event.id ? { ...m, is_deleted: 1 } : m))
+                            );
+                        } else if (event.type === 'channel_cleared') {
+                            setMessages([]);
+                        }
+                    } catch {
+                        // Ignore malformed WS payloads
+                    }
+                };
+
+                socket.onclose = () => {
+                    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+                    if (!disposed) {
+                        reconnectTimer = setTimeout(connect, 4000);
+                    }
+                };
+            } catch {
+                if (!disposed) {
+                    reconnectTimer = setTimeout(connect, 5000);
+                }
+            }
+        };
+
+        connect();
+
+        return () => {
+            disposed = true;
+            if (pingTimer) clearInterval(pingTimer);
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            socket?.close();
+        };
+    }, [activeChannel, viewMode]);
 
     const initialLoadRef = useRef(true);
 
@@ -790,7 +889,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                     ? `${API_BASE_URL}/api/dm/message/${editingMessage.id}`
                     : `${API_BASE_URL}/api/chat/message/${editingMessage.id}`;
 
-                const res = await fetch(endpoint, {
+                const res = await chatFetch(endpoint, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -824,7 +923,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             }
 
             // Channel Mode - New Message
-            const res = await fetch(`${API_BASE_URL}/api/chat/send`, {
+            const res = await chatFetch(`${API_BASE_URL}/api/chat/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -860,13 +959,13 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const fetchReports = () => {
         if (!isStaff) return;
-        fetch(`${API_BASE_URL}/admin/reports`).then(res => res.json()).then(data => setReports(data.reports || []));
+        chatFetch(`${API_BASE_URL}/admin/reports`).then(res => res.json()).then(data => setReports(data.reports || []));
     };
 
     const submitReport = async () => {
         if (!reportingUser || !reportReason.trim() || !currentUser) return;
         try {
-            await fetch(`${API_BASE_URL}/api/reports`, {
+            await chatFetch(`${API_BASE_URL}/api/reports`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -894,7 +993,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
         try {
             setIsSending(true);
-            const res = await fetch(`${API_BASE_URL}/api/upload`, {
+            const res = await chatFetch(`${API_BASE_URL}/api/upload`, {
                 method: 'POST',
                 body: formData
             });
@@ -918,7 +1017,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
         if (editChannel) {
             // Update mode
-            fetch(`${API_BASE_URL}/api/channels/${editChannel.id}`, {
+            chatFetch(`${API_BASE_URL}/api/channels/${editChannel.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: newChannelName, read_only: newChannelReadOnly })
@@ -932,7 +1031,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         } else {
             // Create mode
             const id = newChannelName.toLowerCase().replace(/\s+/g, '-');
-            fetch(`${API_BASE_URL}/api/channels`, {
+            chatFetch(`${API_BASE_URL}/api/channels`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ id, name: newChannelName, read_only: newChannelReadOnly })
@@ -947,7 +1046,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const handleDeleteChannel = (channelId: string) => {
         askConfirm("Are you sure you want to delete this channel? Messages will be lost (hidden).", () => {
-            fetch(`${API_BASE_URL}/api/channels/${channelId}`, { method: 'DELETE' })
+            chatFetch(`${API_BASE_URL}/api/channels/${channelId}`, { method: 'DELETE' })
                 .then(() => {
                     fetchChannels();
                     if (activeChannel === channelId) setActiveChannel('general');
@@ -963,7 +1062,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             ? `${API_BASE_URL}/api/dm/message/${msgId}`
             : `${API_BASE_URL}/api/chat/message/${msgId}`;
 
-        fetch(url, { method: 'DELETE' })
+        chatFetch(url, { method: 'DELETE' })
             .then(() => {
                 if (isDM && activeDM) fetchDMHistory(activeDM.user_id);
                 else fetchHistory();
@@ -973,7 +1072,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
     const handleClearChat = (channelId: string) => {
         askConfirm("Are you sure you want to PERMANENTLY delete ALL messages in this channel? This cannot be undone.", () => {
-            fetch(`${API_BASE_URL}/api/channels/${channelId}/messages`, { method: 'DELETE' })
+            chatFetch(`${API_BASE_URL}/api/channels/${channelId}/messages`, { method: 'DELETE' })
                 .then(() => {
                     showToast("Chat history cleared.", 'success');
                     if (activeChannel === channelId) fetchHistory();
@@ -1001,7 +1100,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
             : `${API_BASE_URL}/api/reports`;
 
         try {
-            await fetch(url, {
+            await chatFetch(url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -1011,7 +1110,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                 })
             });
             showToast("Report submitted.", 'success');
-        } catch (e) {
+        } catch {
             showToast("Failed to submit report.", 'error');
         }
         setContextMenu(null);
@@ -1023,14 +1122,14 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
         if (fromChannel) {
             askConfirm(`Unban ${name} from #${currentChannelObj?.name}?`, async () => {
-                await fetch(`${API_BASE_URL}/api/channels/${activeChannel}/ban/${userId}`, { method: 'DELETE' });
+                await chatFetch(`${API_BASE_URL}/api/channels/${activeChannel}/ban/${userId}`, { method: 'DELETE' });
                 showToast(`${name} unbanned from channel.`, 'success');
                 fetchUsers();
                 fetchBannedChannels();
             });
         } else {
             askConfirm(`Remove GLOBAL ban for ${name}?`, async () => {
-                await fetch(`${API_BASE_URL}/admin/users/${userId}/unban`, { method: 'POST' });
+                await chatFetch(`${API_BASE_URL}/admin/users/${userId}/unban`, { method: 'POST' });
                 showToast(`${name} unbanned globally.`, 'success');
                 fetchUsers();
                 fetchBannedChannels();
@@ -1039,7 +1138,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         setContextMenu(null);
     };
 
-    const handleContextMenu = (e: React.MouseEvent, type: 'user' | 'message' | 'channel', data: any) => {
+    const handleContextMenu = (e: React.MouseEvent, type: ChatContextMenuState['type'], data: ChatContextMenuState['data']) => {
         e.preventDefault();
         e.stopPropagation();
 
@@ -1059,7 +1158,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
         }
         if (y < 10) y = 10;
 
-        setContextMenu({ x, y, type, data });
+        setContextMenu({ x, y, type, data } as ChatContextMenuState);
     };
 
     // Close context menu on click elsewhere
@@ -1110,13 +1209,13 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                 >
                     {contextMenu.type === 'message' && (
                         <>
-                            <button onClick={() => setReplyTo(contextMenu.data)} className="w-full text-left px-3 py-2 hover:bg-slate-700 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors">
+                            <button onClick={() => setReplyTo(contextMenu.data as ChatMessage)} className="w-full text-left px-3 py-2 hover:bg-slate-700 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors">
                                 <Reply className="w-4 h-4" /> Reply
                             </button>
 
                             {/* Allow Edit for Message Owner within 1 hour - NO ADMIS of other users' DMs */}
                             {(() => {
-                                const msg = contextMenu.data;
+                                const msg = contextMenu.data as ChatMessage & { sender_id?: number; receiver_id?: number };
                                 const msgAuthorId = msg.sender_id ?? msg.user_id;
                                 const isOwner = Number(msgAuthorId) === Number(currentUser?.id);
 
@@ -1132,7 +1231,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                     return (
                                         <button
                                             onClick={() => {
-                                                setEditingMessage(msg);
+                                                setEditingMessage(msg as ChatMessage);
                                                 setNewMessage(msg.message);
                                                 setReplyTo(null);
                                                 setContextMenu(null);
@@ -1151,7 +1250,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
 
                             {/* Allow Delete for Message Owner OR Admins in Channels (Not DMs) */}
                             {(() => {
-                                const msg = contextMenu.data;
+                                const msg = contextMenu.data as ChatMessage & { sender_id?: number; receiver_id?: number };
                                 const msgAuthorId = msg.sender_id ?? msg.user_id;
                                 const isOwner = Number(msgAuthorId) === Number(currentUser?.id);
                                 const isDMMessage = msg.receiver_id !== undefined;
@@ -1181,7 +1280,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                         <>
                             <div className="px-3 py-2 text-xs font-black text-slate-400 uppercase tracking-widest">{contextMenu.data.name || 'User Settings'}</div>
                             <button
-                                onClick={() => openDM(contextMenu.data)}
+                                onClick={() => openDM({ ...contextMenu.data, role: contextMenu.data.role || 'user' })}
                                 className="w-full text-left px-3 py-2 hover:bg-slate-700 rounded-lg text-sm font-bold flex items-center gap-2"
                             >
                                 <MessageSquare className="w-4 h-4" /> Direct Message
@@ -1304,12 +1403,12 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                     <button
                                                         key={u.id}
                                                         onClick={() => {
-                                                            fetch(`${API_BASE_URL}/api/channels/${editChannel.id}/whitelist`, {
+                                                            chatFetch(`${API_BASE_URL}/api/channels/${editChannel.id}/whitelist`, {
                                                                 method: 'POST',
                                                                 headers: { 'Content-Type': 'application/json' },
                                                                 body: JSON.stringify({ user_id: u.id })
-                                                            }).then(() => fetchChannels().then((data: any) => {
-                                                                const updated = data.channels.find((c: Channel) => c.id === editChannel.id);
+                                                            }).then(() => fetchChannels().then((data: ChannelsListResponse | undefined) => {
+                                                                const updated = data?.channels.find((c) => c.id === editChannel.id);
                                                                 if (updated) setEditChannel(updated);
                                                             }));
                                                             setWhitelistSearch('');
@@ -1336,9 +1435,9 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                     <span>{user ? user.name : `User #${uid}`}</span>
                                                     <button
                                                         onClick={() => {
-                                                            fetch(`${API_BASE_URL}/api/channels/${editChannel.id}/whitelist/${uid}`, { method: 'DELETE' })
-                                                                .then(() => fetchChannels().then((data: any) => {
-                                                                    const updated = data.channels.find((c: Channel) => c.id === editChannel.id);
+                                                            chatFetch(`${API_BASE_URL}/api/channels/${editChannel.id}/whitelist/${uid}`, { method: 'DELETE' })
+                                                                .then(() => fetchChannels().then((data: ChannelsListResponse | undefined) => {
+                                                                    const updated = data?.channels.find((c) => c.id === editChannel.id);
                                                                     if (updated) setEditChannel(updated);
                                                                 }));
                                                         }}
@@ -1419,7 +1518,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                 onChange={(e) => {
                                                     const newRole = e.target.value;
                                                     askConfirm(`Change ${user.name}'s role to ${newRole}?`, () => {
-                                                        fetch(`${API_BASE_URL}/api/users/${user.id}/role`, {
+                                                        chatFetch(`${API_BASE_URL}/api/users/${user.id}/role`, {
                                                             method: 'PUT',
                                                             headers: { 'Content-Type': 'application/json' },
                                                             body: JSON.stringify({ role: newRole })
@@ -1489,7 +1588,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                                 <button
                                                     onClick={() => {
                                                         askConfirm("Dismiss this report?", () => {
-                                                            fetch(`${API_BASE_URL}/api/reports/${report.id}`, { method: 'DELETE' })
+                                                            chatFetch(`${API_BASE_URL}/api/reports/${report.id}`, { method: 'DELETE' })
                                                                 .then(() => {
                                                                     fetchReports();
                                                                     showToast("Report dismissed", 'info');
@@ -2339,7 +2438,7 @@ const CommunityChat: React.FC<{ currentUser: any }> = ({ currentUser }) => {
                                         {msg.attachment_url && Number(msg.is_deleted) !== 1 && (
                                             <div className="mt-2 mb-1">
                                                 {msg.attachment_type?.startsWith('image/') ? (
-                                                    <img src={msg.attachment_url} alt="Attachment" className="max-w-sm max-h-64 rounded-lg shadow-md border border-slate-200 hover:scale-[1.02] transition-transform cursor-pointer" onClick={() => window.open(msg.attachment_url, '_blank')} />
+                                                    <img src={msg.attachment_url} alt="Attachment" className="max-w-sm max-h-64 rounded-lg shadow-md border border-slate-200 hover:scale-[1.02] transition-transform cursor-pointer" onClick={() => msg.attachment_url && window.open(msg.attachment_url, '_blank')} />
                                                 ) : msg.attachment_type?.startsWith('video/') ? (
                                                     <video src={msg.attachment_url} controls className="max-w-sm max-h-64 rounded-lg shadow-md border border-slate-200" />
                                                 ) : (

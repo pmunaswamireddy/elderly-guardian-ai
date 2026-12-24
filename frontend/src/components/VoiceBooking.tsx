@@ -1,11 +1,8 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mic, CheckCircle, User, Clock, Calendar, MessageSquare, Plus, ArrowLeft } from 'lucide-react';
-import { API_BASE_URL } from '../config';
-
-interface VoiceBookingProps {
-    userId: number;
-}
+import { apiFetch } from '../lib/api';
+import type { Appointment, AppointmentsListResponse, SpeechRecognitionEventLike, VoiceParseResponse, WindowWithBrowserAPIs } from '../types';
 
 interface VoiceBookingProps {
     userId: number;
@@ -14,14 +11,15 @@ interface VoiceBookingProps {
 
 const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
     const [mode, setMode] = useState<'selection' | 'voice' | 'manual'>('selection');
-    const [appointments, setAppointments] = useState<any[]>([]);
+    const [appointments, setAppointments] = useState<Appointment[]>([]);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [pendingCancelId, setPendingCancelId] = useState<number | null>(null);
 
     const fetchHistory = async () => {
         try {
-            const response = await fetch(`${API_BASE_URL}/appointments?user_id=${userId}`);
-            const data = await response.json();
+            const data = await apiFetch<AppointmentsListResponse>('/appointments', { params: { user_id: userId } });
             if (data.appointments) setAppointments(data.appointments);
-        } catch (e) { }
+        } catch { /* ignore history load failure */ }
     };
 
     React.useEffect(() => {
@@ -37,9 +35,11 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
     });
 
     const handleVoiceClick = async () => {
-        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        const win = window as WindowWithBrowserAPIs;
+        const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition;
         if (!SpeechRecognition) {
-            alert("Voice recognition is not supported in your browser.");
+            setErrorMessage('Voice recognition is not supported in your browser. Please use manual entry.');
+            setMode('manual');
             return;
         }
 
@@ -47,17 +47,16 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
         recognition.lang = 'en-US';
         recognition.onstart = () => setIsListening(true);
 
-        recognition.onresult = async (event: any) => {
+        recognition.onresult = async (event: SpeechRecognitionEventLike) => {
             const transcript = event.results[0][0].transcript;
             setIsListening(false);
+            setErrorMessage(null);
 
             try {
-                const response = await fetch(`${API_BASE_URL}/voice/parse`, {
+                const data = await apiFetch<VoiceParseResponse>('/voice/parse', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: transcript, user_id: userId })
+                    json: { text: transcript, user_id: userId },
                 });
-                const data = await response.json();
                 if (data.entities) {
                     setFormData({
                         doctor: data.entities.doctor || 'General Physician',
@@ -68,15 +67,15 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
                     setStep(1);
                 }
             } catch (error) {
-                console.error("Voice parse error:", error);
-                alert("AI couldn't understand that. Switching to manual mode.");
+                console.error('Voice parse error:', error);
+                setErrorMessage("Couldn't parse that request. Switched to manual entry.");
                 setMode('manual');
             }
         };
 
         recognition.onerror = () => {
             setIsListening(false);
-            alert("Error recognizing speech. Please try manual entry.");
+            setErrorMessage('Error recognizing speech. Switched to manual entry.');
             setMode('manual');
         };
 
@@ -85,22 +84,20 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
 
     const handleConfirm = async () => {
         try {
-            const response = await fetch(`${API_BASE_URL}/appointments`, {
+            setErrorMessage(null);
+            await apiFetch('/appointments', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+                json: {
                     user_id: userId,
                     doctor_name: formData.doctor,
                     date: formData.date,
                     time: formData.time,
-                    reason: formData.reason
-                })
+                    reason: formData.reason,
+                },
             });
-            if (response.ok) {
-                setStep(2);
-                fetchHistory();
-                if (onSuccess) onSuccess();
-            }
+            setStep(2);
+            void fetchHistory();
+            onSuccess?.();
         } catch (error) {
             console.error("Error confirming booking:", error);
         }
@@ -260,6 +257,12 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
                 )}
             </AnimatePresence>
 
+            {errorMessage && (
+                <div role="alert" className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm font-semibold">
+                    {errorMessage}
+                </div>
+            )}
+
             {/* Upcoming Appointments List */}
             {mode === 'selection' && (
                 <motion.div
@@ -285,21 +288,29 @@ const VoiceBooking: React.FC<VoiceBookingProps> = ({ userId, onSuccess }) => {
                                     <div>
                                         <p className="font-black text-slate-900">{appt.doctor_name}</p>
                                         <p className="text-xs text-slate-500 font-bold">
-                                            {new Date(appt.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} • {appt.time}
+                                            {new Date(appt.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })} ÔÇó {appt.time}
                                         </p>
                                     </div>
                                 </div>
                                 <button
                                     onClick={async () => {
-                                        if (confirm("Cancel this appointment?")) {
-                                            await fetch(`${API_BASE_URL}/appointments/${appt.id}`, { method: 'DELETE' });
-                                            fetchHistory();
-                                            if (onSuccess) onSuccess();
+                                        if (pendingCancelId !== appt.id) {
+                                            setPendingCancelId(appt.id);
+                                            return;
+                                        }
+                                        try {
+                                            await apiFetch(`/appointments/${appt.id}`, { method: 'DELETE' });
+                                            setPendingCancelId(null);
+                                            void fetchHistory();
+                                            onSuccess?.();
+                                        } catch (err) {
+                                            setErrorMessage(err instanceof Error ? err.message : 'Failed to cancel appointment.');
                                         }
                                     }}
-                                    className="p-3 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100"
+                                    title={pendingCancelId === appt.id ? 'Click again to confirm cancellation' : 'Cancel appointment'}
+                                    className={pendingCancelId === appt.id ? 'px-3 py-2 bg-red-600 text-white text-xs font-bold rounded-xl' : 'p-3 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all'}
                                 >
-                                    <Plus className="w-5 h-5 rotate-45" />
+                                    {pendingCancelId === appt.id ? 'Confirm Cancel' : <Plus className="w-5 h-5 rotate-45" />}
                                 </button>
                             </div>
                         ))}

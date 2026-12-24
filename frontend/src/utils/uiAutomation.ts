@@ -3,11 +3,30 @@
  * Provides methods for the AI to interact with the DOM, navigate tabs, and fill forms.
  */
 
+type FormControlElement = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+const isFormControl = (el: Element | null): el is FormControlElement =>
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement;
+
+const getNativeValueSetter = (el: FormControlElement): ((v: string) => void) | undefined => {
+    if (el instanceof HTMLTextAreaElement) {
+        return Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+    }
+    if (el instanceof HTMLSelectElement) {
+        return Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set;
+    }
+    return Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+};
+
 export const UIAutomation = {
     /**
      * Navigates to a specific tab by triggering its click event
      */
     navigate: (tabId: string): boolean => {
+        if (!tabId || !tabId.trim()) return false;
+        const normalizedTabId = tabId.trim().toLowerCase();
         console.log(`[UI_AUTO] Navigating to: ${tabId}`);
         // Try direct ID, then prefixed IDs
         const tabElement = document.getElementById(tabId) ||
@@ -22,12 +41,12 @@ export const UIAutomation = {
         // Fallback search for buttons with text matches
         const buttons = Array.from(document.querySelectorAll('button, a'));
         const target = buttons.find(b =>
-            b.textContent?.toLowerCase().includes(tabId.toLowerCase()) ||
-            b.getAttribute('aria-label')?.toLowerCase().includes(tabId.toLowerCase())
+            b.textContent?.toLowerCase().includes(normalizedTabId) ||
+            b.getAttribute('aria-label')?.toLowerCase().includes(normalizedTabId)
         );
 
-        if (target) {
-            (target as HTMLElement).click();
+        if (target instanceof HTMLElement) {
+            target.click();
             return true;
         }
 
@@ -38,6 +57,8 @@ export const UIAutomation = {
      * Clicks an element based on text, aria-label, or ID
      */
     clickElement: (identifier: string): boolean => {
+        if (!identifier || !identifier.trim()) return false;
+        const normalizedIdentifier = identifier.trim().toLowerCase();
         console.log(`[UI_AUTO] Attempting to click: ${identifier}`);
 
         // Try by ID first
@@ -50,13 +71,13 @@ export const UIAutomation = {
         // Search all clickable elements
         const elements = Array.from(document.querySelectorAll('button, a, [role="button"]'));
         const target = elements.find(el =>
-            el.textContent?.toLowerCase().includes(identifier.toLowerCase()) ||
-            el.getAttribute('aria-label')?.toLowerCase().includes(identifier.toLowerCase()) ||
-            el.getAttribute('title')?.toLowerCase().includes(identifier.toLowerCase())
+            el.textContent?.toLowerCase().includes(normalizedIdentifier) ||
+            el.getAttribute('aria-label')?.toLowerCase().includes(normalizedIdentifier) ||
+            el.getAttribute('title')?.toLowerCase().includes(normalizedIdentifier)
         );
 
-        if (target) {
-            (target as HTMLElement).click();
+        if (target instanceof HTMLElement) {
+            target.click();
             return true;
         }
 
@@ -67,47 +88,54 @@ export const UIAutomation = {
      * Fills a form field by searching for labels or placeholders
      */
     fillField: (fieldName: string, value: string): boolean => {
+        if (!fieldName || !fieldName.trim()) return false;
+        const normalizedField = fieldName.trim().toLowerCase();
         console.log(`[UI_AUTO] Filling field "${fieldName}" with: ${value}`);
 
-        const inputs = Array.from(document.querySelectorAll('input, textarea, select'));
+        const inputs = Array.from(document.querySelectorAll('input, textarea, select')).filter(isFormControl);
 
         // 1. Try to find input associated with a label
         const labels = Array.from(document.querySelectorAll('label'));
-        const targetLabel = labels.find(l => l.textContent?.toLowerCase().includes(fieldName.toLowerCase()));
+        const targetLabel = labels.find(l => l.textContent?.toLowerCase().includes(normalizedField));
 
-        let targetInput: HTMLInputElement | null = null;
+        let targetInput: FormControlElement | null = null;
 
-        if (targetLabel && targetLabel.getAttribute('for')) {
-            targetInput = document.getElementById(targetLabel.getAttribute('for')!) as HTMLInputElement;
-        } else if (targetLabel) {
-            // Sometimes input is inside label or next to it
-            targetInput = (targetLabel.querySelector('input') || targetLabel.nextElementSibling?.querySelector('input') || targetLabel.nextElementSibling) as HTMLInputElement;
+        if (targetLabel) {
+            const forId = targetLabel.getAttribute('for');
+            if (forId) {
+                const byFor = document.getElementById(forId);
+                if (isFormControl(byFor)) targetInput = byFor;
+            }
+            if (!targetInput) {
+                const candidate =
+                    targetLabel.querySelector('input, textarea, select') ||
+                    targetLabel.nextElementSibling?.querySelector('input, textarea, select') ||
+                    targetLabel.nextElementSibling;
+                if (isFormControl(candidate)) targetInput = candidate;
+            }
         }
 
         // 2. Try by placeholder
         if (!targetInput) {
             targetInput = inputs.find(i =>
-                (i as HTMLInputElement).placeholder?.toLowerCase().includes(fieldName.toLowerCase())
-            ) as HTMLInputElement;
+                !(i instanceof HTMLSelectElement) &&
+                i.placeholder.toLowerCase().includes(normalizedField)
+            ) || null;
         }
 
         // 3. Try by name or aria-label
         if (!targetInput) {
             targetInput = inputs.find(i =>
-                i.getAttribute('name')?.toLowerCase().includes(fieldName.toLowerCase()) ||
-                i.getAttribute('aria-label')?.toLowerCase().includes(fieldName.toLowerCase())
-            ) as HTMLInputElement;
+                i.getAttribute('name')?.toLowerCase().includes(normalizedField) ||
+                i.getAttribute('aria-label')?.toLowerCase().includes(normalizedField)
+            ) || null;
         }
 
-        if (targetInput && typeof (targetInput as any).value !== 'undefined') {
+        if (targetInput) {
             // Trigger React state update by dispatching an event
-            const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-                window.HTMLInputElement.prototype,
-                "value"
-            )?.set;
-
-            if (nativeInputValueSetter) {
-                nativeInputValueSetter.call(targetInput, value);
+            const nativeValueSetter = getNativeValueSetter(targetInput);
+            if (nativeValueSetter) {
+                nativeValueSetter.call(targetInput, value);
                 targetInput.dispatchEvent(new Event('input', { bubbles: true }));
                 targetInput.dispatchEvent(new Event('change', { bubbles: true }));
                 return true;
@@ -123,10 +151,13 @@ export const UIAutomation = {
     getVisibleContext: () => {
         const buttons = Array.from(document.querySelectorAll('button, a'))
             .map(el => el.textContent?.trim())
-            .filter(text => text && text.length > 0 && text.length < 30);
+            .filter((text): text is string => Boolean(text && text.length > 0 && text.length < 30));
 
         const inputs = Array.from(document.querySelectorAll('input, textarea'))
-            .map(el => (el as HTMLInputElement).placeholder || (el as HTMLInputElement).name)
+            .filter((el): el is HTMLInputElement | HTMLTextAreaElement =>
+                el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+            )
+            .map(el => el.placeholder || el.name)
             .filter(Boolean);
 
         return {

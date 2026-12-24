@@ -9,7 +9,7 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd backend; pytho
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd frontend; npm run dev -- --port 3000" -WindowStyle Normal
 
 Write-Host "Services are starting in separate windows." -ForegroundColor Green
-Write-Host "Backend: http://localhost:8003" -ForegroundColor Cyan
+Write-Host "Backend: http://localhost:8004" -ForegroundColor Cyan
 Write-Host "Frontend: http://localhost:3000" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "Services are now running in separate windows." -ForegroundColor White

@@ -1,5 +1,5 @@
-@import "tailwindcss";
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=Playfair+Display:wght@700&family=Lora:ital,wght@0,400;0,700;1,400&display=swap');
+@import "tailwindcss";
 
 @theme {
   --color-gray-50: #f9fafb;
@@ -124,47 +124,6 @@
     transform: scale(1.2) rotate(5deg);
   }
 
-  /* Simple Mode Accessibility Overrides - Refined */
-  .simple-mode .text-lg {
-    @apply text-3xl leading-relaxed;
-  }
-
-  .simple-mode .text-xl {
-    @apply text-5xl font-black tracking-tight;
-  }
-
-  .simple-mode .text-2xl {
-    @apply text-6xl font-black tracking-tight;
-  }
-
-  .simple-mode .p-4 {
-    @apply p-10;
-  }
-
-  .simple-mode .p-6 {
-    @apply p-12;
-  }
-
-  .simple-mode .gap-4 {
-    @apply gap-10;
-  }
-
-  .simple-mode .btn-premium {
-    @apply px-16 py-8 text-4xl rounded-[2.5rem];
-  }
-
-  .simple-mode .interactive-agent {
-    @apply w-72 h-72;
-  }
-
-  .simple-mode .text-sm {
-    @apply text-2xl;
-  }
-
-  .simple-mode .text-xs {
-    @apply text-xl;
-  }
-
   .glass-input {
     @apply bg-white/70 backdrop-blur-md border border-white/50 rounded-2xl px-6 py-4 outline-none focus:ring-2 focus:ring-sapphire-500/50 transition-all placeholder:text-slate-400 text-slate-900 font-medium;
   }
@@ -172,6 +131,47 @@
   .glass-input-light {
     @apply bg-slate-100/50 border-2 border-slate-200/50 rounded-2xl px-6 py-4 outline-none focus:border-sapphire-500/50 focus:bg-white transition-all placeholder:text-slate-400 text-slate-900 font-medium;
   }
+}
+
+/* Simple Mode Accessibility Overrides - Outside @layer components so Tailwind v4 utilities do not override them */
+.simple-mode .text-lg {
+  @apply text-3xl leading-relaxed;
+}
+
+.simple-mode .text-xl {
+  @apply text-5xl font-black tracking-tight;
+}
+
+.simple-mode .text-2xl {
+  @apply text-6xl font-black tracking-tight;
+}
+
+.simple-mode .p-4 {
+  @apply p-10;
+}
+
+.simple-mode .p-6 {
+  @apply p-12;
+}
+
+.simple-mode .gap-4 {
+  @apply gap-10;
+}
+
+.simple-mode .btn-premium {
+  @apply px-16 py-8 text-4xl rounded-[2.5rem];
+}
+
+.simple-mode .interactive-agent {
+  @apply w-72 h-72;
+}
+
+.simple-mode .text-sm {
+  @apply text-2xl;
+}
+
+.simple-mode .text-xs {
+  @apply text-xl;
 }
 
 /* Advanced Animations */

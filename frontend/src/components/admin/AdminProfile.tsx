@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Save, User, Lock, CheckCircle, AlertTriangle } from 'lucide-react';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
 
 const AdminProfile: React.FC = () => {
-    const [email, setEmail] = useState('admin@elderlyguardian.com');
-    const [password, setPassword] = useState('admin123');
+    const [email, setEmail] = useState(() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem('user') || '{}') as { email?: string };
+            return parsed.email || '';
+        } catch {
+            return '';
+        }
+    });
+    const [password, setPassword] = useState('');
     const [status, setStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
     const [message, setMessage] = useState('');
 
@@ -14,27 +21,14 @@ const AdminProfile: React.FC = () => {
         setStatus('saving');
 
         try {
-            const user = JSON.parse(localStorage.getItem('user') || '{}');
-            const userId = user.id || 1; // Default to 1 if not found for admin hackathon login
-
-            const res = await fetch(`${API_BASE_URL}/api/admin/profile`, {
+            await apiFetch('/api/admin/profile', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    user_id: userId,
-                    email,
-                    password
-                })
+                json: { email, password: password || undefined },
             });
-
-            if (res.ok) {
-                setStatus('success');
-                setMessage('Credentials updated successfully. Please re-login.');
-            } else {
-                setStatus('error');
-                setMessage('Failed to update credentials. Please try again.');
-            }
-        } catch (error) {
+            setPassword('');
+            setStatus('success');
+            setMessage('Credentials updated successfully. Please re-login.');
+        } catch {
             setStatus('error');
             setMessage('Network error. Check connection.');
         }

@@ -24,7 +24,10 @@ import {
   FileText,
   Image as ImageIcon,
   Monitor,
-  Layout
+  Layout,
+  MapPin,
+  Cpu,
+  UserCheck
 } from 'lucide-react';
 import { cn } from './utils/cn';
 import { UIAutomation } from './utils/uiAutomation';
@@ -54,46 +57,83 @@ import AuditLogs from './components/admin/AuditLogs';
 import UserManagement from './components/admin/UserManagement';
 import CommunityChat from './components/CommunityChat';
 import SystemMonitor from './components/admin/SystemMonitor';
+import ModerationPanel from './components/admin/ModerationPanel';
+import EvolutionCenter from './components/admin/EvolutionCenter';
+import LiveUserMap from './components/admin/LiveUserMap';
+import AdminProfile from './components/admin/AdminProfile';
 
-import { API_BASE_URL } from './config';
+import { apiFetch, apiFetchBlob, setAuthToken, setUnauthorizedHandler } from './lib/api';
+import type {
+  AdminSubTab,
+  AIChatResponse,
+  AppTab,
+  Appointment,
+  AppointmentsListResponse,
+  AuthResponse,
+  ConfirmModalState,
+  Medicine,
+  MedicinesListResponse,
+  SpeechRecognitionConstructor,
+  SpeechRecognitionEventLike,
+  SpeechRecognitionInstance,
+  SupportedLang,
+  User,
+  UserSettings,
+  UserStatusResponse,
+  Vitals,
+  WindowWithBrowserAPIs,
+} from './types';
 
 declare global {
   interface Window {
-    currentRecognition: any;
+    currentRecognition: SpeechRecognitionInstance | null;
     forceAIResponse: boolean;
-    speechRestartTimer: any;
+    speechRestartTimer: ReturnType<typeof setTimeout> | null;
     onAudioEnded?: () => void;
   }
 }
 
-const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const winBrowser = window as WindowWithBrowserAPIs;
+const SpeechRecognition: SpeechRecognitionConstructor | undefined =
+  winBrowser.SpeechRecognition || winBrowser.webkitSpeechRecognition;
 
 let currentAudio: HTMLAudioElement | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtor = window.AudioContext || (window as WindowWithBrowserAPIs).webkitAudioContext;
+  if (!AudioCtor) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtor();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => undefined);
+  }
+  return sharedAudioCtx;
+}
 
 const playNeuralAudio = async (text: string, lang: string, userId?: number) => {
   if (currentAudio) {
     try {
       currentAudio.pause();
       currentAudio.src = '';
-    } catch (e) { }
+    } catch { /* ignore audio cleanup */ }
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/generate-speech`, {
+    const blob = await apiFetchBlob('/api/generate-speech', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, language: lang, user_id: userId })
+      json: { text, language: lang, user_id: userId },
+      skipAuthRedirect: true,
     });
-
-    if (!response.ok) throw new Error("TTS Generation failed");
-    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     currentAudio = audio;
     audio.onended = () => {
       if (currentAudio) URL.revokeObjectURL(currentAudio.src);
       currentAudio = null;
-      (window as any).onAudioEnded?.();
+      window.onAudioEnded?.();
     };
     await audio.play();
     return true;
@@ -120,7 +160,7 @@ function detectLangFromText(text: string): SupportedLang {
   const ta_keywords = ['vanakkam', 'epdi', 'irukinga', 'saptinga', 'marundhu', 'mathirai'];
   const te_keywords = ['namaskaram', 'ela', 'unnavu', 'unnara', 'mandhu'];
 
-  let scores = { hi: 0, ta: 0, te: 0, kn: 0, ml: 0, en: 0 };
+  const scores = { hi: 0, ta: 0, te: 0, kn: 0, ml: 0, en: 0 };
   const words = lower.split(/\s+/);
   words.forEach(word => {
     if (hi_keywords.includes(word)) scores.hi += 2;
@@ -139,9 +179,6 @@ function detectLangFromText(text: string): SupportedLang {
   return maxScore < 1 ? 'en' : detected;
 }
 
-type SupportedLang =
-  | 'en' | 'hi' | 'ta' | 'te' | 'kn' | 'ml' | 'bn' | 'gu' | 'mr' | 'pa' | 'or'
-  | 'ur' | 'as' | 'mai' | 'sat' | 'ks' | 'ne' | 'kok' | 'sd' | 'doi' | 'mni' | 'brx' | 'sa';
 
 const langToSpeechCode = (lang: SupportedLang): string => {
   const map: Record<SupportedLang, string> = {
@@ -156,14 +193,15 @@ const langToSpeechCode = (lang: SupportedLang): string => {
 
 
 const App: React.FC = () => {
-  const [isSimpleMode] = useState(true);
+  const [isSimpleMode, setIsSimpleMode] = useState(true);
+  const [sosNotice, setSosNotice] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'meds' | 'docs' | 'stats' | 'face' | 'predict' | 'admin' | 'chat'>('home');
-  const [adminSubTab, setAdminSubTab] = useState<'overview' | 'content' | 'media' | 'users' | 'settings' | 'logs' | 'monitor'>('overview');
-  const [medicines, setMedicines] = useState<any[]>([]);
-  const [appointments, setAppointments] = useState<any[]>([]);
-  const [vitals, setVitals] = useState({
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [adminSubTab, setAdminSubTab] = useState<AdminSubTab>('overview');
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [vitals, setVitals] = useState<Vitals>({
     bp: { systolic: 0, diastolic: 0, last_checked: 'Never' },
     sugar: { level: 0, last_checked: 'Never' },
     heart_rate: { bpm: 0, last_checked: 'Never' }
@@ -172,15 +210,9 @@ const App: React.FC = () => {
   const fetchMedicines = async () => {
     if (!currentUser) return;
     try {
-      const userId = currentUser.id || currentUser.user_id;
-      const res = await fetch(`${API_BASE_URL}/medicines?user_id=${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        // Ensure medicines is always an array
-        setMedicines(Array.isArray(data.medicines) ? data.medicines : []);
-      } else {
-        setMedicines([]);
-      }
+      const userId = currentUser.id ?? currentUser.user_id;
+      const data = await apiFetch<MedicinesListResponse>('/medicines', { params: { user_id: userId } });
+      setMedicines(Array.isArray(data.medicines) ? data.medicines : []);
     } catch (err) {
       console.error("Error fetching medicines:", err);
       setMedicines([]); // Set empty array on error
@@ -190,15 +222,12 @@ const App: React.FC = () => {
   const fetchAppointments = async () => {
     if (!currentUser) return;
     try {
-      const userId = currentUser.id || currentUser.user_id;
-      const res = await fetch(`${API_BASE_URL}/appointments?user_id=${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        setAppointments(data.appointments || []);
-      }
-    } catch (err) { }
+      const userId = currentUser.id ?? currentUser.user_id;
+      const data = await apiFetch<AppointmentsListResponse>('/appointments', { params: { user_id: userId } });
+      setAppointments(Array.isArray(data.appointments) ? data.appointments : []);
+    } catch { /* ignore transient fetch errors */ }
   };
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [continuousListening, setContinuousListening] = useState(false);
   const continuousListeningRef = useRef(false);
   const recognitionStateRef = useRef<'IDLE' | 'STARTING' | 'LISTENING' | 'STOPPING'>('IDLE');
@@ -211,20 +240,22 @@ const App: React.FC = () => {
   const [authError, setAuthError] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [confirmModal, setConfirmModal] = useState<any>(null);
-  const [activeAlertMed, setActiveAlertMed] = useState<any>(null);
-  const activeAlertMedRef = useRef(activeAlertMed);
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
+  const [activeAlertMed, setActiveAlertMed] = useState<Medicine | null>(null);
+  const activeAlertMedRef = useRef<Medicine | null>(null);
   useEffect(() => { activeAlertMedRef.current = activeAlertMed; }, [activeAlertMed]);
+  const medicinesRef = useRef<Medicine[]>([]);
+  useEffect(() => { medicinesRef.current = medicines; }, [medicines]);
 
   const [showMedModal, setShowMedModal] = useState(false);
-  const [editingMed, setEditingMed] = useState<any>(null);
+  const [editingMed, setEditingMed] = useState<Medicine | null>(null);
   const [showNetworkHelp, setShowNetworkHelp] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-
+  const isSpeakingRef = useRef(false);
+  useEffect(() => { isSpeakingRef.current = isSpeaking; }, [isSpeaking]);
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [aiResponse, setAiResponse] = useState('');
-  const lastReminderTimeRef = useRef<number>(0);
 
   useEffect(() => {
     continuousListeningRef.current = continuousListening;
@@ -239,15 +270,42 @@ const App: React.FC = () => {
     if (currentUser?.ai_always_active !== undefined) {
       setContinuousListening(!!currentUser.ai_always_active);
     }
-  }, [currentUser?.ai_always_active]);
+    if (currentUser?.simple_mode !== undefined) {
+      setIsSimpleMode(!!currentUser.simple_mode);
+    }
+  }, [currentUser?.ai_always_active, currentUser?.simple_mode]);
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    localStorage.removeItem('user');
+    setCurrentUser(null);
+    setIsLoggedIn(false);
+    setActiveTab('home');
+    setIsInitialLoad(true);
+  };
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('user');
-    if (savedUser) {
-      const user = JSON.parse(savedUser);
-      setCurrentUser(user);
-      setIsLoggedIn(true);
+    setUnauthorizedHandler(() => {
+      localStorage.removeItem('user');
+      setCurrentUser(null);
+      setIsLoggedIn(false);
+      setAuthError('Your session expired. Please sign in again.');
+    });
+    try {
+      const savedUser = localStorage.getItem('user');
+      if (savedUser) {
+        const parsed = JSON.parse(savedUser) as User;
+        if (parsed && typeof parsed.id === 'number') {
+          setCurrentUser(parsed);
+          setIsLoggedIn(true);
+        } else {
+          localStorage.removeItem('user');
+        }
+      }
+    } catch {
+      localStorage.removeItem('user');
     }
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   // Poll for User Status Updates (Role changes)
@@ -255,20 +313,16 @@ const App: React.FC = () => {
     if (!currentUser) return;
     const interval = setInterval(async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/users/${currentUser.id}/status`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.role !== currentUser.role) {
-            console.log(`Role updated: ${currentUser.role} -> ${data.role}`);
-            const updatedUser = { ...currentUser, role: data.role };
-            setCurrentUser(updatedUser);
-            localStorage.setItem('user', JSON.stringify(updatedUser));
-          }
+        const data = await apiFetch<UserStatusResponse>(`/api/users/${currentUser.id}/status`);
+        if (data.role !== currentUser.role) {
+          const updatedUser: User = { ...currentUser, role: data.role };
+          setCurrentUser(updatedUser);
+          localStorage.setItem('user', JSON.stringify(updatedUser));
         }
-      } catch (e) {
-        console.error("Failed to poll user status", e);
+      } catch {
+        // Suppress transient status polling noise
       }
-    }, 2000); // Check every 2 seconds
+    }, 30000);
     return () => clearInterval(interval);
   }, [currentUser]);
 
@@ -282,35 +336,22 @@ const App: React.FC = () => {
         return;
       }
 
-      const res = await fetch(`${API_BASE_URL}/api/vitals?user_id=${userId}`);
-      if (res.ok) {
-        const data = await res.json();
-        console.log("[App] Fetched vitals data:", data);
-
-        // Deep parsing with fallback to existing state if null to avoid flicker
-        // But here we want to trust the backend. If backend sends 0, it means 0.
-
-        setVitals({
-          bp: {
-            systolic: Number(data.bp?.systolic ?? data.bp_systolic ?? 0),
-            diastolic: Number(data.bp?.diastolic ?? data.bp_diastolic ?? 0),
-            last_checked: String(data.bp?.last_checked || data.recorded_at || 'Never')
-          },
-          sugar: {
-            level: Number(data.sugar?.level ?? data.sugar_level ?? 0),
-            last_checked: String(data.sugar?.last_checked || data.recorded_at || 'Never')
-          },
-          heart_rate: {
-            // Handle both nested object and direct number formats
-            bpm: typeof data.heart_rate === 'object' ?
-              Number(data.heart_rate.bpm?.bpm ?? data.heart_rate.bpm ?? 0) :
-              Number(data.heart_rate ?? 0),
-            last_checked: typeof data.heart_rate === 'object' ?
-              String(data.heart_rate.last_checked || 'Never') :
-              String(data.recorded_at || 'Never')
-          }
-        });
-      }
+      const data = await apiFetch<Vitals>('/api/vitals', { params: { user_id: userId } });
+      setVitals({
+        bp: {
+          systolic: Number(data.bp?.systolic ?? 0),
+          diastolic: Number(data.bp?.diastolic ?? 0),
+          last_checked: String(data.bp?.last_checked || 'Never'),
+        },
+        sugar: {
+          level: Number(data.sugar?.level ?? 0),
+          last_checked: String(data.sugar?.last_checked || 'Never'),
+        },
+        heart_rate: {
+          bpm: Number(data.heart_rate?.bpm ?? 0),
+          last_checked: String(data.heart_rate?.last_checked || 'Never'),
+        },
+      });
     } catch (e) {
       console.warn("Failed to fetch vitals:", e);
     }
@@ -329,96 +370,79 @@ const App: React.FC = () => {
     }
   }, [currentUser, isInitialLoad]);
 
-  useEffect(() => {
-    if (currentUser) {
-      const interval = setInterval(() => {
-        fetchVitals();
-        fetchMedicines();
-        fetchAppointments();
-        checkReminders();
-      }, 30000); // Check every 30s for more precision
-      return () => clearInterval(interval);
-    }
-  }, [currentUser, medicines]); // Include medicines as dependency to check against current state
-
-  // FIX: Track processed reminders across re-renders/fetches to prevent duplicates
+  // Track processed reminder stages per day across re-renders/fetches to prevent duplicates
   const processedRemindersRef = useRef<Set<string>>(new Set());
 
   const checkReminders = () => {
-    if (!medicines || !Array.isArray(medicines) || medicines.length === 0) return;
+    const meds = medicinesRef.current;
+    if (!meds || meds.length === 0) return;
 
     const now = new Date();
-    const currentTimeStr = now.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
-    const [nowH, nowM] = currentTimeStr.split(':').map(Number);
-    const todayStr = now.toDateString(); // Ensure keys are unique per day
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const todayStr = now.toDateString();
 
-    medicines.forEach(med => {
+    meds.forEach((med) => {
       if (med.taken) return;
+      const parts = med.time.split(':').map(Number);
+      if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return;
+      const diffMinutes = nowMinutes - (parts[0] * 60 + parts[1]);
 
-      const [medH, medM] = med.time.split(':').map(Number);
-      const diffMinutes = (nowH * 60 + nowM) - (medH * 60 + medM);
+      // Catch-up window handles browser tab sleep / late opens without skipping doses
+      if (diffMinutes < 0 || diffMinutes >= 30) return;
 
-      // Create a unique key for this specific reminder instance
-      // Format: Date_MedID_DiffTime (e.g. "Mon Jan 01 2026_123_0")
-      const reminderKey = `${todayStr}_${med.id}_${diffMinutes}`;
+      const dueKey = `${todayStr}_${med.id}_due`;
+      const gentleKey = `${todayStr}_${med.id}_gentle`;
+      const urgentKey = `${todayStr}_${med.id}_urgent`;
+      const missedKey = `${todayStr}_${med.id}_missed`;
 
-      // Debug: Log if we are hitting a valid window but skipping due to processed ref
-      // if (diffMinutes >= 0 && diffMinutes <= 6 && processedRemindersRef.current.has(reminderKey)) {
-      //   console.log(`[REMINDER] Skipping duplicate for ${med.name} at T+${diffMinutes}`);
-      // }
-
-      if (processedRemindersRef.current.has(reminderKey)) return;
-
-      // REMOVED: T - 5 Minutes alarm (User requested less noise)
-
-      // T = 0 Minutes: Alarm + Voice + Modal
-      if (diffMinutes === 0) {
-        processedRemindersRef.current.add(reminderKey);
+      if (diffMinutes >= 6 && !processedRemindersRef.current.has(missedKey)) {
+        processedRemindersRef.current.add(missedKey);
+        if (activeAlertMedRef.current?.id === med.id) setActiveAlertMed(null);
+        void speak(`I haven't received confirmation for ${med.name}, so I am marking it as missed for now.`, 'en');
+        void apiFetch(`/medicines/${med.id}/missed`, { method: 'POST' })
+          .then(() => fetchMedicines())
+          .catch(() => undefined);
+      } else if (diffMinutes >= 4 && !processedRemindersRef.current.has(urgentKey)) {
+        processedRemindersRef.current.add(urgentKey);
+        setActiveAlertMed(med);
+        playSound('alert');
+        void speak(`Urgent reminder: You have not taken ${med.name} yet. Please take ${med.dosage} now.`, 'en');
+      } else if (diffMinutes >= 2 && !processedRemindersRef.current.has(gentleKey)) {
+        processedRemindersRef.current.add(gentleKey);
+        setActiveAlertMed(med);
+        playSound('alert');
+        void speak(`Gentle reminder: You need to take ${med.name}. Remember, take ${med.dosage}.`, 'en');
+      } else if (diffMinutes >= 0 && !processedRemindersRef.current.has(dueKey)) {
+        processedRemindersRef.current.add(dueKey);
         setActiveAlertMed(med);
         playSound('alert');
         const mealText = med.after_meal ? 'after your meal' : 'before your meal';
         const greeting = currentUser?.name ? `Hello ${currentUser.name.split(' ')[0]}, ` : '';
-        speak(`${greeting}it is time for your medication. Please take ${med.dosage} of ${med.name}, ${mealText}.`, 'en');
-        return;
-      }
-
-      // T + 2 Minutes: Alarm + Voice
-      if (diffMinutes === 2) {
-        processedRemindersRef.current.add(reminderKey);
-        setActiveAlertMed(med);
-        playSound('alert');
-        speak(`Gentle reminder: You need to take ${med.name}. Remember, take ${med.dosage}.`, 'en');
-        return;
-      }
-
-      // T + 4 Minutes: Alarm + Voice (Urgent)
-      if (diffMinutes === 4) {
-        processedRemindersRef.current.add(reminderKey);
-        setActiveAlertMed(med);
-        playSound('alert');
-        speak(`Urgent reminder: You have not used ${med.name} yet. It is important for your health. Please use it now.`, 'en');
-        return;
-      }
-
-      // T + 6 Minutes: Mark as Missed automatically
-      if (diffMinutes === 6) {
-        processedRemindersRef.current.add(reminderKey);
-        if (activeAlertMed?.id === med.id) setActiveAlertMed(null);
-
-        speak(`I haven't received confirmation for ${med.name}, so I am marking it as missed for now.`, 'en');
-        fetch(`${API_BASE_URL}/medicines/${med.id}/missed`, { method: 'POST' }).then(() => {
-          fetchMedicines();
-        });
+        void speak(`${greeting}it is time for your medication. Please take ${med.dosage} of ${med.name}, ${mealText}.`, 'en');
       }
     });
   };
 
+  useEffect(() => {
+    if (!currentUser) return;
+    const interval = setInterval(() => {
+      void fetchVitals();
+      void fetchMedicines();
+      void fetchAppointments();
+      checkReminders();
+    }, 30000);
+    return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id]);
+
   const playSound = (type: string) => {
     try {
-      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const audioContext = getSharedAudioContext();
+      if (!audioContext) return;
       const oscillator = audioContext.createOscillator();
       const gainNode = audioContext.createGain();
-      oscillator.connect(gainNode); gainNode.connect(audioContext.destination);
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
       switch (type) {
         case 'click': oscillator.frequency.value = 800; break;
         case 'success': oscillator.frequency.value = 1200; break;
@@ -426,12 +450,13 @@ const App: React.FC = () => {
         default: oscillator.frequency.value = 600;
       }
       gainNode.gain.value = 0.1;
-      oscillator.start(); oscillator.stop(audioContext.currentTime + 0.1);
-    } catch (e) { }
+      oscillator.start();
+      oscillator.stop(audioContext.currentTime + 0.1);
+    } catch { /* ignore audio playback failure */ }
   };
 
-  const speak = async (text: string, language?: SupportedLang, _options: any = {}) => {
-    if (currentAudio) { try { currentAudio.pause(); currentAudio.src = ''; } catch (e) { } }
+  const speak = async (text: string, language?: SupportedLang) => {
+    if (currentAudio) { try { currentAudio.pause(); currentAudio.src = ''; } catch { /* ignore */ } }
     speechSynthesis.cancel();
 
     if (!text) return;
@@ -445,7 +470,7 @@ const App: React.FC = () => {
       try {
         recognitionStateRef.current = 'STOPPING';
         window.currentRecognition.stop();
-      } catch (e) { }
+      } catch { /* ignore */ }
     }
 
     setIsSpeaking(true);
@@ -461,7 +486,7 @@ const App: React.FC = () => {
       };
       speechSynthesis.speak(utterance);
     } else {
-      (window as any).onAudioEnded = () => {
+      window.onAudioEnded = () => {
         setIsSpeaking(false);
         // Rely on recognition.onend for the restart loop
       };
@@ -498,7 +523,7 @@ const App: React.FC = () => {
       setIsListening(true);
     };
 
-    recognition.onresult = async (event: any) => {
+    recognition.onresult = async (event: SpeechRecognitionEventLike) => {
       let finalTranscript = '';
       let interimTranscript = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -530,63 +555,60 @@ const App: React.FC = () => {
         speak(`Great job taking your ${activeAlertMedRef.current.name}. Logging it now.`, 'en');
 
         // Call Backend
-        fetch(`${API_BASE_URL}/medicines/${activeAlertMedRef.current.id}/taken`, { method: 'POST' }).then(() => {
-          setActiveAlertMed(null);
-          fetchMedicines(); // Refresh UI
-        });
+        void apiFetch(`/medicines/${activeAlertMedRef.current.id}/taken`, { method: 'POST' })
+          .then(() => {
+            setActiveAlertMed(null);
+            void fetchMedicines();
+          })
+          .catch(() => undefined);
         return; // Stop processing, do not send to AI
       }
 
       const hasWakeWord = wakeWords.some(w => transcriptLower.includes(w)) || transcriptLower === 'g';
-      const shouldProcess = !continuousListeningRef.current || (window as any).forceAIResponse || hasWakeWord;
+      const shouldProcess = !continuousListeningRef.current || window.forceAIResponse || hasWakeWord;
 
       if (shouldProcess) {
-        (window as any).forceAIResponse = false;
+        window.forceAIResponse = false;
         setIsProcessing(true);
         setAiResponse('Thinking...');
         const detected = detectLangFromText(finalTranscript);
-        console.log(`[AI] Command: ${finalTranscript} (${detected})`);
 
         try {
-          const res = await fetch(`${API_BASE_URL}/ai/chat`, {
+          const data = await apiFetch<AIChatResponse>('/ai/chat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+            json: {
               text: finalTranscript,
               user_id: currentUser?.id,
-              language: detected
-            })
+              language: detected,
+            },
           });
-          const data = await res.json();
           setIsProcessing(false);
 
           if (data.intent === 'navigate' || data.intent === 'ui_navigate') {
             const target = data.parameters?.target || data.parameters?.destination || data.parameters?.id;
-            if (target) {
-              UIAutomation.navigate(target);
-            }
+            if (target) UIAutomation.navigate(target);
           } else if (data.intent === 'update_settings') {
             const newLang = data.parameters?.preferred_language;
             if (newLang && currentUser) {
-              handleUpdateSettings({ preferred_language: newLang });
+              void handleUpdateSettings({ preferred_language: newLang });
             }
           } else if (data.intent === 'ui_click') {
-            UIAutomation.clickElement(data.parameters?.identifier || data.parameters?.target);
+            UIAutomation.clickElement(data.parameters?.identifier || data.parameters?.target || '');
           } else if (data.intent === 'ui_fill_form') {
-            UIAutomation.fillField(data.parameters?.field_name, data.parameters?.value);
+            UIAutomation.fillField(data.parameters?.field_name || '', data.parameters?.value || '');
           }
 
           const responseText = data.response_text || data.response;
           setAiResponse(responseText);
-          speak(responseText, detected, { type: 'ai' });
-        } catch (e) {
+          void speak(responseText, detected);
+        } catch {
           setIsProcessing(false);
           setAiResponse('Sorry, I encountered an error.');
         }
       }
     };
 
-    recognition.onerror = (event: any) => {
+    recognition.onerror = (event: { error: string }) => {
       console.error(`[SPEECH RECOGNITION ERROR] ${event.error}`);
       if (event.error === 'not-allowed') {
         const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
@@ -610,20 +632,18 @@ const App: React.FC = () => {
         window.currentRecognition = null;
       }
 
-      // Restart ONLY if continuous is ON and we are NOT speaking
-      if (continuousListeningRef.current && !isSpeaking) {
+      // Restart ONLY if continuous is ON and we are NOT speaking (uses ref to avoid stale closure)
+      if (continuousListeningRef.current && !isSpeakingRef.current) {
         if (window.speechRestartTimer) clearTimeout(window.speechRestartTimer);
         const restartTimer = setTimeout(() => {
-          // Double check conditions after delay
-          if (continuousListeningRef.current && !isSpeaking && recognitionStateRef.current === 'IDLE') {
-            console.log(`[SPEECH] Triggering auto-restart...`);
-            startListening();
+          if (continuousListeningRef.current && !isSpeakingRef.current && recognitionStateRef.current === 'IDLE') {
+            void startListening();
           }
-        }, 1500); // 1.5s delay to let the system fully release the mic
+        }, 1500);
         window.speechRestartTimer = restartTimer;
       }
     };
-    try { recognition.start(); } catch (e) { setIsListening(false); }
+    try { recognition.start(); } catch { setIsListening(false); recognitionStateRef.current = 'IDLE'; }
   };
 
   const stopListening = () => {
@@ -631,49 +651,56 @@ const App: React.FC = () => {
     setIsListening(false);
     if (window.speechRestartTimer) clearTimeout(window.speechRestartTimer);
     if (window.currentRecognition) {
-      try { window.currentRecognition.stop(); } catch (e) { }
+      try { window.currentRecognition.stop(); } catch { /* ignore */ }
       window.currentRecognition = null;
     }
   };
 
-  const handleEditMed = (med: any) => {
+  const handleEditMed = (med: Medicine) => {
     setEditingMed(med);
     setShowMedModal(true);
   };
 
   const handleDeleteMed = async (id: number) => {
     setConfirmModal({
-      title: "Delete Medicine?",
-      message: "This will remove it from your schedule permanently.",
+      title: 'Delete Medicine?',
+      message: 'This will remove it from your schedule permanently.',
       onConfirm: async () => {
-        await fetch(`${API_BASE_URL}/medicines/${id}`, { method: 'DELETE' });
-        fetchMedicines();
+        await apiFetch(`/medicines/${id}`, { method: 'DELETE' });
+        await fetchMedicines();
         setConfirmModal(null);
-        speak("Medicine deleted.", 'en');
+        void speak('Medicine deleted.', 'en');
       },
-      type: 'danger'
+      type: 'danger',
     });
   };
 
   const handleMarkTakenList = async (id: number) => {
-    const res = await fetch(`${API_BASE_URL}/medicines/${id}/taken`, { method: 'POST' });
-    if (res.ok) {
-      fetchMedicines();
-      speak("Marked as taken.", 'en');
+    try {
+      await apiFetch(`/medicines/${id}/taken`, { method: 'POST' });
+      await fetchMedicines();
+      void speak('Marked as taken.', 'en');
+    } catch (err) {
+      console.error('Failed to mark medicine taken:', err);
     }
   };
 
-  const handleUpdateSettings = async (newSettings: any) => {
+  const handleUpdateSettings = async (newSettings: Partial<UserSettings>) => {
     if (!currentUser) return;
     try {
-      const updatedUser = { ...currentUser, ...newSettings };
+      const updatedUser: User = { ...currentUser, ...newSettings };
       setCurrentUser(updatedUser);
+      if (newSettings.simple_mode !== undefined) setIsSimpleMode(!!newSettings.simple_mode);
       localStorage.setItem('user', JSON.stringify(updatedUser));
-      await fetch(`${API_BASE_URL}/api/settings/${currentUser.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newSettings)
+      await apiFetch(`/api/settings/${currentUser.id}`, {
+        method: 'PUT',
+        json: newSettings,
       });
-    } catch (e) { alert("Note: Settings failed to sync."); }
+      setSosNotice(null);
+    } catch (err) {
+      console.error('Settings failed to sync:', err);
+      setSosNotice('Settings saved locally, but failed to sync to the server.');
+    }
   };
 
   const handleAuth = async (e: React.FormEvent) => {
@@ -682,28 +709,23 @@ const App: React.FC = () => {
     setAuthError('');
     try {
       const endpoint = authMode === 'signin' ? '/api/login' : '/api/signup';
-      const body = authMode === 'signin'
+      const payload = authMode === 'signin'
         ? { name_or_email: authForm.email, password: authForm.password }
         : { name: authForm.name, email: authForm.email, password: authForm.password, phone: authForm.phone };
 
-      console.log(`[AUTH] Calling ${endpoint}...`);
-      const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+      const data = await apiFetch<AuthResponse>(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        json: payload,
+        skipAuth: true,
+        skipAuthRedirect: true,
       });
 
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || `Server error: ${res.status}`);
-      }
-
-      const data = await res.json();
       if (data.success) {
         if (authMode === 'signup') {
           setAuthMode('signin');
           setAuthError('Account created successfully! Please sign in.');
         } else {
+          setAuthToken(data.access_token);
           setCurrentUser(data.user);
           setIsLoggedIn(true);
           localStorage.setItem('user', JSON.stringify(data.user));
@@ -712,9 +734,8 @@ const App: React.FC = () => {
       } else {
         setAuthError(data.detail || 'Authentication failed');
       }
-    } catch (e: any) {
-      console.error("[AUTH ERROR]", e);
-      setAuthError(e.message || 'Connection error. Is the backend running?');
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Connection error. Is the backend running?');
     } finally {
       setIsAuthenticating(false);
     }
@@ -897,7 +918,8 @@ const App: React.FC = () => {
         </div>
         <div className="flex gap-4">
           <button onClick={() => setShowSettings(true)} className="p-3 bg-white shadow-md rounded-full border border-sapphire-100"><Settings className="w-6 h-6 text-sapphire-700" /></button>
-          <button onClick={() => { localStorage.removeItem('user'); window.location.reload(); }} className="p-3 bg-white shadow-md rounded-full border border-sapphire-100 text-red-500"><LogOut className="w-6 h-6" /></button>
+          <button onClick={() => void handleUpdateSettings({ simple_mode: !isSimpleMode })} title="Toggle Simple Mode" className={cn('px-3 py-2 text-xs font-black rounded-full border shadow-sm', isSimpleMode ? 'bg-sapphire-600 text-white border-sapphire-600' : 'bg-white text-slate-600 border-sapphire-100')}>{isSimpleMode ? 'Simple' : 'Normal'}</button>
+          <button onClick={handleLogout} title="Sign Out" className="p-3 bg-white shadow-md rounded-full border border-sapphire-100 text-red-500"><LogOut className="w-6 h-6" /></button>
           <button onClick={() => setShowNotifications(!showNotifications)} className="p-3 bg-white shadow-md rounded-full border border-sapphire-100 relative group">
             <Bell className="w-6 h-6 text-sapphire-700" />
             {((medicines?.filter(m => !m.taken)?.length || 0) + (appointments?.length || 0)) > 0 && (
@@ -933,11 +955,11 @@ const App: React.FC = () => {
                         continuousListening ? 'continuous' : 'idle'
                 }
                 label={aiResponse}
-                onClick={() => { (window as any).forceAIResponse = true; startListening(); }}
+                onClick={() => { window.forceAIResponse = true; void startListening(); }}
                 onLogVitals={() => setShowVitalsForm(true)}
               />
 
-              <HealthReport userId={currentUser.id || currentUser.user_id} currentVitals={vitals} />
+              {currentUser && <HealthReport userId={currentUser.id} currentVitals={vitals} />}
             </motion.div>
           )}
 
@@ -953,37 +975,41 @@ const App: React.FC = () => {
                 </button>
               </div>
 
-              <PrescriptionUploader userId={currentUser.id} onSuccess={fetchMedicines} speak={(txt: string) => speak(txt)} />
+              {currentUser && (
+                <>
+                  <PrescriptionUploader userId={currentUser.id} onSuccess={fetchMedicines} speak={(txt: string) => speak(txt)} />
 
-              <MedicineList
-                userId={currentUser.id}
-                medicines={medicines}
-                onDelete={handleDeleteMed}
-                onEdit={handleEditMed}
-                onMarkTaken={handleMarkTakenList}
-              />
+                  <MedicineList
+                    userId={currentUser.id}
+                    medicines={medicines}
+                    onDelete={handleDeleteMed}
+                    onEdit={handleEditMed}
+                    onMarkTaken={handleMarkTakenList}
+                  />
 
-              <MedicineEntryModal
-                isOpen={showMedModal}
-                onClose={() => setShowMedModal(false)}
-                userId={currentUser.id}
+                  <MedicineEntryModal
+                    isOpen={showMedModal}
+                    onClose={() => setShowMedModal(false)}
+                    userId={currentUser.id}
                 onSuccess={fetchMedicines}
                 speak={(txt: string) => speak(txt)}
-                initialData={editingMed}
-              />
+                    initialData={editingMed}
+                  />
+                </>
+              )}
             </motion.div>
           )}
 
           {activeTab === 'chat' && (
             <motion.div key="chat" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}>
-              <CommunityChat currentUser={currentUser} />
+              {currentUser && <CommunityChat currentUser={currentUser} />}
             </motion.div>
           )}
 
-          {activeTab === 'docs' && <VoiceBooking userId={currentUser.id} onSuccess={fetchAppointments} />}
+          {activeTab === 'docs' && currentUser && <VoiceBooking userId={currentUser.id} onSuccess={fetchAppointments} />}
           {activeTab === 'predict' && <DiseasePrediction />}
           {activeTab === 'face' && <FacialAnalysis />}
-          {activeTab === 'stats' && <VitalsMonitor userId={currentUser.id} />}
+          {activeTab === 'stats' && currentUser && <VitalsMonitor userId={currentUser.id} />}
 
           {activeTab === 'admin' && (
             <motion.div key="admin" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="space-y-8">
@@ -1004,18 +1030,22 @@ const App: React.FC = () => {
                   </div>
 
                   {[
-                    { id: 'overview', label: 'Overview', icon: BarChart3 },
-                    { id: 'content', label: 'CMS Manager', icon: FileText },
-                    { id: 'media', label: 'Media Assets', icon: ImageIcon },
-                    { id: 'users', label: 'User Center', icon: Users },
-                    { id: 'logs', label: 'Security Logs', icon: Lock },
-                    { id: 'monitor', label: 'System Health', icon: Monitor },
-                    { id: 'settings', label: 'Site Config', icon: Layout },
+                    { id: 'overview' as AdminSubTab, label: 'Overview', icon: BarChart3 },
+                    { id: 'content' as AdminSubTab, label: 'CMS Manager', icon: FileText },
+                    { id: 'media' as AdminSubTab, label: 'Media Assets', icon: ImageIcon },
+                    { id: 'users' as AdminSubTab, label: 'User Center', icon: Users },
+                    { id: 'moderation' as AdminSubTab, label: 'Moderation', icon: Shield },
+                    { id: 'evolution' as AdminSubTab, label: 'AI Evolution', icon: Cpu },
+                    { id: 'map' as AdminSubTab, label: 'Live Map', icon: MapPin },
+                    { id: 'logs' as AdminSubTab, label: 'Security Logs', icon: Lock },
+                    { id: 'monitor' as AdminSubTab, label: 'System Health', icon: Monitor },
+                    { id: 'settings' as AdminSubTab, label: 'Site Config', icon: Layout },
+                    { id: 'profile' as AdminSubTab, label: 'Admin Profile', icon: UserCheck },
                   ].map(tab => (
                     <button
                       key={tab.id}
                       id={`admin-subtab-${tab.id}`}
-                      onClick={() => setAdminSubTab(tab.id as any)}
+                      onClick={() => setAdminSubTab(tab.id)}
                       className={cn(
                         "w-full flex items-center gap-4 px-6 py-4 rounded-2xl font-black transition-all group",
                         adminSubTab === tab.id
@@ -1035,41 +1065,61 @@ const App: React.FC = () => {
                   {adminSubTab === 'content' && <ContentManager />}
                   {adminSubTab === 'media' && <MediaLibrary />}
                   {adminSubTab === 'users' && <UserManagement />}
+                  {adminSubTab === 'moderation' && <ModerationPanel currentUser={currentUser} />}
+                  {adminSubTab === 'evolution' && <EvolutionCenter />}
+                  {adminSubTab === 'map' && <LiveUserMap />}
                   {adminSubTab === 'logs' && <AuditLogs />}
                   {adminSubTab === 'monitor' && <SystemMonitor />}
                   {adminSubTab === 'settings' && <SystemSettings />}
+                  {adminSubTab === 'profile' && <AdminProfile />}
                 </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        <motion.button onClick={() => window.location.href = `tel:${currentUser?.emergency_contact_phone || ''}`} className="w-full p-10 bg-gradient-to-r from-red-600 to-rose-700 text-white rounded-[3rem] shadow-2xl flex items-center justify-between group">
+        {sosNotice && (
+          <div role="alert" className="p-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl text-sm font-semibold">
+            {sosNotice}
+          </div>
+        )}
+        <motion.button
+          onClick={() => {
+            const phone = currentUser?.emergency_contact_phone?.trim();
+            if (!phone) {
+              setSosNotice('No emergency contact phone number is set. Opening Settings so you can add one.');
+              setShowSettings(true);
+              return;
+            }
+            setSosNotice(null);
+            window.location.href = `tel:${phone}`;
+          }}
+          className="w-full p-10 bg-gradient-to-r from-red-600 to-rose-700 text-white rounded-[3rem] shadow-2xl flex items-center justify-between group"
+        >
           <div className="text-left"><h3 className="text-4xl font-black uppercase">Emergency SOS</h3><p className="opacity-70 font-bold">Call {currentUser?.emergency_contact_name || 'Emergency Contact'} {currentUser?.emergency_contact_phone ? `(${currentUser.emergency_contact_phone})` : ''}</p></div>
           <PhoneCall className="w-20 h-20 group-hover:rotate-12 transition-transform" />
         </motion.button>
       </main>
 
-      <nav className="fixed bottom-6 left-1/2 -translate-x-1/2 w-[94%] max-w-2xl rounded-[3rem] p-2 flex justify-around items-center z-50 shadow-[0_20px_50px_rgba(0,0,0,0.15)] bg-white/5 border border-white/10" style={{ backdropFilter: 'blur(60px)', WebkitBackdropFilter: 'blur(60px)' }}>
+      <nav className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[96%] max-w-3xl rounded-[2.5rem] p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar z-50 shadow-[0_20px_50px_rgba(0,0,0,0.15)] bg-white/80 border border-white/40" style={{ backdropFilter: 'blur(40px)', WebkitBackdropFilter: 'blur(40px)' }}>
         {[
-          { icon: Activity, label: 'Health', id: 'home' },
-          { icon: Pill, label: 'Meds', id: 'meds' },
-          { icon: MessageSquare, label: 'Community', id: 'chat' },
-          { icon: BarChart2, label: 'Stats', id: 'stats' },
-          { icon: Calendar, label: 'Visits', id: 'docs' },
-          { icon: Camera, label: 'Scan', id: 'face' },
-          { icon: Brain, label: 'Predict', id: 'predict' },
-          // Admin Tab (Visible only to admins)
-          ...(currentUser?.role === 'admin' ? [{ icon: Shield, label: 'Admin', id: 'admin' }] : [])
+          { icon: Activity, label: 'Health', id: 'home' as AppTab },
+          { icon: Pill, label: 'Meds', id: 'meds' as AppTab },
+          { icon: MessageSquare, label: 'Chat', id: 'chat' as AppTab },
+          { icon: BarChart2, label: 'Stats', id: 'stats' as AppTab },
+          { icon: Calendar, label: 'Visits', id: 'docs' as AppTab },
+          { icon: Camera, label: 'Scan', id: 'face' as AppTab },
+          { icon: Brain, label: 'Predict', id: 'predict' as AppTab },
+          ...(currentUser?.role === 'admin' ? [{ icon: Shield, label: 'Admin', id: 'admin' as AppTab }] : []),
         ].map(item => (
           <button
             key={item.id}
             id={`nav-tab-${item.id}`}
-            onClick={() => { setActiveTab(item.id as any); playSound('click'); }}
-            className={cn("flex flex-col items-center p-4 rounded-[2rem] transition-all", activeTab === item.id ? "bg-sapphire-600 text-white" : "text-slate-400")}
+            onClick={() => { setActiveTab(item.id); playSound('click'); }}
+            className={cn('flex-1 min-w-[60px] flex flex-col items-center px-2 py-2.5 sm:p-3 rounded-[2rem] transition-all shrink-0', activeTab === item.id ? 'bg-sapphire-600 text-white' : 'text-slate-500 hover:bg-slate-100')}
           >
-            <item.icon className="w-6 h-6" />
-            <span className="text-[10px] font-black uppercase tracking-widest mt-1">{item.label}</span>
+            <item.icon className="w-5 h-5 sm:w-6 sm:h-6" />
+            <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider mt-1">{item.label}</span>
           </button>
         ))}
       </nav>
@@ -1079,12 +1129,21 @@ const App: React.FC = () => {
       <VitalsInput
         isOpen={showVitalsForm}
         onClose={() => setShowVitalsForm(false)}
-        userId={currentUser?.id || currentUser?.user_id}
+        userId={currentUser?.id ?? 0}
         onVitalsUpdated={fetchVitals}
         lastRecordedVitals={vitals}
       />
 
-      <ConfirmationModal isOpen={!!confirmModal} onClose={() => setConfirmModal(null)} {...confirmModal} />
+      {confirmModal && (
+        <ConfirmationModal
+          isOpen={true}
+          onClose={() => setConfirmModal(null)}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          onConfirm={confirmModal.onConfirm}
+          type={confirmModal.type}
+        />
+      )}
       <MedicineReminderAlert
         medicine={activeAlertMed}
         onClose={() => setActiveAlertMed(null)}
@@ -1096,11 +1155,13 @@ const App: React.FC = () => {
           }
         }}
         onMarkAsTaken={async (id: number) => {
-          const res = await fetch(`${API_BASE_URL}/medicines/${id}/taken`, { method: 'POST' });
-          if (res.ok) {
+          try {
+            await apiFetch(`/medicines/${id}/taken`, { method: 'POST' });
             setActiveAlertMed(null);
-            fetchMedicines();
-            speak("Thank you. I have marked your medicine as taken.", 'en');
+            await fetchMedicines();
+            void speak('Thank you. I have marked your medicine as taken.', 'en');
+          } catch (err) {
+            console.error('Failed to mark reminder medicine taken:', err);
           }
         }}
       />

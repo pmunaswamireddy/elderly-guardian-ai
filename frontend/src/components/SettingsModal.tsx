@@ -5,7 +5,7 @@ import ToggleSwitch from './ToggleSwitch';
 
 interface UserSettings {
 	name?: string;
-	phone?: string;
+	phone?: string | null;
 	emergency_contact_name?: string;
 	emergency_contact_phone?: string;
 	preferred_language?: string;
@@ -18,6 +18,8 @@ interface UserSettings {
 	ai_voice_model?: string;
 	ai_voice_pitch?: number;
 	ai_voice_clarity?: number;
+	location_sharing_enabled?: boolean;
+	simple_mode?: boolean;
 }
 
 interface SettingsModalProps {
@@ -34,7 +36,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, u
 	const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
 	useEffect(() => {
-		setForm(userSettings || {});
+		const t = setTimeout(() => setForm(userSettings || {}), 0);
+		return () => clearTimeout(t);
 	}, [userSettings, isOpen]);
 
 	useEffect(() => {
@@ -433,6 +436,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, u
 														isOn={!!form.voice_reminders_enabled}
 														onToggle={() => setForm(s => ({ ...s, voice_reminders_enabled: !s.voice_reminders_enabled }))}
 														color="bg-amber-500"
+													/>
+												</div>
+
+												<div className="flex items-center justify-between p-4 bg-white/60 rounded-2xl border border-white">
+													<div>
+														<p className="font-bold text-slate-800">Simple Mode</p>
+														<p className="text-xs text-slate-500">Larger, higher-contrast layout for easier reading</p>
+													</div>
+													<ToggleSwitch
+														isOn={form.simple_mode ?? true}
+														onToggle={() => setForm(s => ({ ...s, simple_mode: !(s.simple_mode ?? true) }))}
+														color="bg-sapphire-600"
+													/>
+												</div>
+
+												<div className="flex items-center justify-between p-4 bg-white/60 rounded-2xl border border-white">
+													<div>
+														<p className="font-bold text-slate-800">Share Live Location (Opt-In)</p>
+														<p className="text-xs text-slate-500">Allow caregivers/admins to see your location when active</p>
+													</div>
+													<ToggleSwitch
+														isOn={!!form.location_sharing_enabled}
+														onToggle={() => setForm(s => ({ ...s, location_sharing_enabled: !s.location_sharing_enabled }))}
+														color="bg-emerald-600"
 													/>
 												</div>
 											</div>

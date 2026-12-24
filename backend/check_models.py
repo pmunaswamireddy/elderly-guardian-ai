@@ -1,7 +1,11 @@
 import os
 from groq import Groq
 
-client = Groq(api_key=os.environ.get("GROQ_API_KEY") or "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")
+api_key = os.environ.get("GROQ_API_KEY")
+if not api_key:
+    raise SystemExit("GROQ_API_KEY environment variable is required.")
+
+client = Groq(api_key=api_key)
 
 try:
     models = client.models.list()

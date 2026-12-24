@@ -2,20 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Plus, Search, FileText, ChevronRight, MoreVertical, Edit2, Trash2, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { AdminContentResponse, ApiSuccessResponse, ContentItem } from '../../types';
 
 const ContentManager: React.FC = () => {
-    const [content, setContent] = useState<any[]>([]);
+    const [content, setContent] = useState<ContentItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [activeFilter, setActiveFilter] = useState<'all' | 'article' | 'page'>('all');
     const [isFormOpen, setIsFormOpen] = useState(false);
-    const [editingItem, setEditingItem] = useState<any>(null);
+    const [editingItem, setEditingItem] = useState<ContentItem | null>(null);
+    const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
     const [formData, setFormData] = useState({ title: '', body: '', type: 'article', status: 'published' });
 
     const fetchContent = () => {
         setIsLoading(true);
-        fetch(`${API_BASE_URL}/admin/cms`)
-            .then(res => res.json())
+        apiFetch<AdminContentResponse>('/admin/cms')
             .then(data => {
                 setContent(data.content || []);
                 setIsLoading(false);
@@ -27,34 +28,33 @@ const ContentManager: React.FC = () => {
     };
 
     useEffect(() => {
-        fetchContent();
+        const t = setTimeout(() => fetchContent(), 0);
+        return () => clearTimeout(t);
     }, []);
 
     const handleDelete = (id: number) => {
-        if (!confirm("Are you sure you want to delete this content?")) return;
-
-        fetch(`${API_BASE_URL}/admin/cms/${id}?admin_id=1`, { method: 'DELETE' })
-            .then(res => res.json())
+        if (pendingDeleteId !== id) {
+            setPendingDeleteId(id);
+            return;
+        }
+        apiFetch<ApiSuccessResponse>(`/admin/cms/${id}`, { method: 'DELETE' })
             .then(data => {
                 if (data.success) {
                     setContent(prev => prev.filter(item => item.id !== id));
+                    setPendingDeleteId(null);
                 }
             })
-            .catch(err => console.error("Error deleting content:", err));
+            .catch(err => console.error('Error deleting content:', err));
     };
 
     const handleSave = () => {
         const method = editingItem ? 'PUT' : 'POST';
-        const url = editingItem
-            ? `${API_BASE_URL}/admin/cms/${editingItem.id}`
-            : `${API_BASE_URL}/admin/cms`;
+        const path = editingItem ? `/admin/cms/${editingItem.id}` : '/admin/cms';
 
-        fetch(url, {
+        apiFetch<ApiSuccessResponse>(path, {
             method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...formData, author_id: 1 })
+            json: formData,
         })
-            .then(res => res.json())
             .then(data => {
                 if (data.success) {
                     setIsFormOpen(false);
@@ -72,7 +72,7 @@ const ContentManager: React.FC = () => {
         setIsFormOpen(true);
     };
 
-    const openEdit = (item: any) => {
+    const openEdit = (item: ContentItem) => {
         setEditingItem(item);
         setFormData({ title: item.title, body: item.body, type: item.type, status: item.status });
         setIsFormOpen(true);
@@ -122,7 +122,7 @@ const ContentManager: React.FC = () => {
                             <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Type</label>
                             <select
                                 value={formData.type}
-                                onChange={(e) => setFormData({ ...formData, type: e.target.value as any })}
+                                onChange={(e) => setFormData({ ...formData, type: e.target.value as 'article' | 'page' })}
                                 className="w-full p-4 bg-slate-50 border-none rounded-2xl font-bold focus:ring-2 ring-emerald-100 outline-none appearance-none"
                             >
                                 <option value="article">Article</option>
@@ -149,7 +149,7 @@ const ContentManager: React.FC = () => {
                                 {['draft', 'published'].map(s => (
                                     <button
                                         key={s}
-                                        onClick={() => setFormData({ ...formData, status: s as any })}
+                                        onClick={() => setFormData({ ...formData, status: s as 'draft' | 'published' })}
                                         className={cn("px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
                                             formData.status === s ? "bg-white text-sapphire-600 shadow-sm" : "text-slate-500"
                                         )}
@@ -182,7 +182,7 @@ const ContentManager: React.FC = () => {
                             {['all', 'article', 'page'].map(f => (
                                 <button
                                     key={f}
-                                    onClick={() => setActiveFilter(f as any)}
+                                    onClick={() => setActiveFilter(f as 'all' | 'article' | 'page')}
                                     className={cn(
                                         "px-6 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
                                         activeFilter === f ? "bg-white text-sapphire-600 shadow-sm" : "text-slate-500"

@@ -1,56 +1,113 @@
-import sqlite3
 import os
-from supabase import create_client, Client
+import sqlite3
+from supabase import Client, create_client
 
-# CONFIG (User must provide these)
+from config import DATABASE_PATH
+
 SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY") # Service role key
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
 if not SUPABASE_URL or not SUPABASE_KEY:
-    print("ERROR: SUPABASE_URL and SUPABASE_KEY must be set in environment variables.")
-    exit(1)
+    raise SystemExit("ERROR: SUPABASE_URL and SUPABASE_KEY must be set in environment variables.")
+
+ALLOWED_TABLES = frozenset(
+    {
+        "users",
+        "channels",
+        "medicines",
+        "medicine_history",
+        "vitals",
+        "appointments",
+        "chat_messages",
+        "dm_messages",
+        "dm_blocks",
+        "channel_roles",
+        "channel_whitelist",
+        "channel_bans",
+        "reported_users",
+        "user_locations",
+        "content",
+        "media",
+        "site_settings",
+        "audit_logs",
+    }
+)
+
+BOOL_COLUMNS = frozenset(
+    {
+        "after_meal",
+        "taken",
+        "is_protected",
+        "read_only",
+        "voice_enabled",
+        "ai_enabled",
+        "voice_reminders_enabled",
+        "ai_always_active",
+        "location_sharing_enabled",
+        "simple_mode",
+        "read",
+        "is_deleted",
+    }
+)
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-sqlite_conn = sqlite3.connect("elderly_guardian.db")
+sqlite_conn = sqlite3.connect(DATABASE_PATH)
 cursor = sqlite_conn.cursor()
 
-def migrate_table(table_name: str):
+
+def migrate_table(table_name: str) -> None:
+    if table_name not in ALLOWED_TABLES:
+        raise ValueError(f"Refusing to migrate unknown table: {table_name}")
     print(f"Migrating {table_name}...")
     cursor.execute(f"SELECT * FROM {table_name}")
     columns = [description[0] for description in cursor.description]
     rows = cursor.fetchall()
-    
+
     data = []
     for row in rows:
         record = dict(zip(columns, row))
-        # SQLite uses 0/1 for booleans, Postgres likes True/False
-        for key, val in record.items():
-            if val == 0 and ("enabled" in key or "active" in key or "read" in key or "deleted" in key or "taken" in key):
-                record[key] = False
-            elif val == 1 and ("enabled" in key or "active" in key or "read" in key or "deleted" in key or "taken" in key):
-                record[key] = True
+        for key in BOOL_COLUMNS:
+            if key in record and record[key] in (0, 1):
+                record[key] = bool(record[key])
         data.append(record)
-    
-    if data:
-        res = supabase.table(table_name).upsert(data).execute()
-        print(f"✅ Migrated {len(data)} rows to {table_name}")
-    else:
-        print(f"ℹ️ {table_name} is empty, skipping.")
 
-def run_migration():
-    tables = [
-        "users", "channels", "medicines", "medicine_history", 
-        "vitals", "appointments", "chat_messages", 
-        "dm_messages", "dm_blocks", "channel_roles", 
-        "user_locations", "audit_logs"
+    if data:
+        supabase.table(table_name).upsert(data).execute()
+        print(f"Migrated {len(data)} rows to {table_name}")
+    else:
+        print(f"{table_name} is empty, skipping.")
+
+
+def run_migration() -> None:
+    ordered_tables = [
+        "users",
+        "channels",
+        "medicines",
+        "medicine_history",
+        "vitals",
+        "appointments",
+        "chat_messages",
+        "dm_messages",
+        "dm_blocks",
+        "channel_roles",
+        "channel_whitelist",
+        "channel_bans",
+        "reported_users",
+        "user_locations",
+        "content",
+        "media",
+        "site_settings",
+        "audit_logs",
     ]
-    
-    for table in tables:
+    for table in ordered_tables:
         try:
             migrate_table(table)
-        except Exception as e:
-            print(f"❌ Error migrating {table}: {e}")
+        except Exception as exc:
+            print(f"Error migrating {table}: {exc}")
+
 
 if __name__ == "__main__":
-    run_migration()
-    sqlite_conn.close()
+    try:
+        run_migration()
+    finally:
+        sqlite_conn.close()

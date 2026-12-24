@@ -3,6 +3,7 @@ node_modules/
 dist/
 build/
 .env
+.env.local
 *.log
 
 # Python
@@ -13,9 +14,13 @@ venv/
 .venv/
 env/
 .pytest_cache/
+.ruff_cache/
 
 # Databases
 *.db
+*.db-wal
+*.db-shm
+*.db.bak
 *.sqlite3
 
 # IDEs
@@ -29,7 +34,9 @@ Thumbs.db
 # Project Specific
 backend_err.txt
 backend_start.log
+debug_check.txt
 ocr_debug.json
 ocr_debug.log
 frontend/public/avatars/
 backend/uploads/
+*.restored

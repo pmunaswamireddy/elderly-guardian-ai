@@ -2,18 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Upload, Grid, List as ListIcon, Search, Folder, Image as ImageIcon, File, Filter, MoreHorizontal, Loader2, Trash2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { API_BASE_URL } from '../../config';
+import { apiFetch } from '../../lib/api';
+import type { AdminMediaResponse, ApiSuccessResponse, MediaAsset } from '../../types';
 
 const MediaLibrary: React.FC = () => {
-    const [media, setMedia] = useState<any[]>([]);
+    const [media, setMedia] = useState<MediaAsset[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [isUploading, setIsUploading] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
     const fetchMedia = () => {
         setIsLoading(true);
-        fetch(`${API_BASE_URL}/admin/media`)
-            .then(res => res.json())
+        apiFetch<AdminMediaResponse>('/admin/media')
             .then(data => {
                 setMedia(data.media || []);
                 setIsLoading(false);
@@ -25,7 +26,8 @@ const MediaLibrary: React.FC = () => {
     };
 
     useEffect(() => {
-        fetchMedia();
+        const t = setTimeout(() => fetchMedia(), 0);
+        return () => clearTimeout(t);
     }, []);
 
     const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -36,11 +38,10 @@ const MediaLibrary: React.FC = () => {
         const formData = new FormData();
         formData.append('file', file);
 
-        fetch(`${API_BASE_URL}/admin/media?uploader_id=1`, {
+        apiFetch<ApiSuccessResponse>('/admin/media', {
             method: 'POST',
-            body: formData
+            body: formData,
         })
-            .then(res => res.json())
             .then(data => {
                 if (data.success) {
                     fetchMedia();
@@ -54,16 +55,18 @@ const MediaLibrary: React.FC = () => {
     };
 
     const handleDelete = (id: number) => {
-        if (!confirm("Are you sure you want to delete this file?")) return;
-
-        fetch(`${API_BASE_URL}/admin/media/${id}?admin_id=1`, { method: 'DELETE' })
-            .then(res => res.json())
+        if (pendingDeleteId !== id) {
+            setPendingDeleteId(id);
+            return;
+        }
+        apiFetch<ApiSuccessResponse>(`/admin/media/${id}`, { method: 'DELETE' })
             .then(data => {
                 if (data.success) {
                     setMedia(prev => prev.filter(item => item.id !== id));
+                    setPendingDeleteId(null);
                 }
             })
-            .catch(err => console.error("Error deleting media:", err));
+            .catch(err => console.error('Error deleting media:', err));
     };
 
     const formatSize = (bytes: number) => {

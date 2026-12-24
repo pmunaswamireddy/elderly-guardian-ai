@@ -1,26 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Pill, Clock, Trash2, Edit2, CheckCircle2, Check, AlertCircle, History, Calendar, AlertTriangle, Coffee } from 'lucide-react';
-import { API_BASE_URL } from '../config';
-
-interface Medicine {
-    id: number;
-    name: string;
-    dosage: string;
-    time: string;
-    after_meal: boolean;
-    frequency?: string;
-    taken: boolean;
-    last_taken_at?: string;
-}
-
-interface MedicineHistoryItem {
-    id: number;
-    medicine_id: number;
-    medicine_name: string;
-    status: string;
-    taken_at: string;
-}
+import { apiFetch } from '../lib/api';
+import type { GroupedMedicineHistory, Medicine, MedicineHistoryItem, MedicineHistoryResponse } from '../types';
 
 interface MedicineListProps {
     userId: number;
@@ -39,8 +21,7 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
         if (!userId) return;
         console.log(`[MedicineList] Fetching history for user ${userId} for ${days} days...`);
         try {
-            const res = await fetch(`${API_BASE_URL}/medicines/history?user_id=${userId}&days=${days}`);
-            const data = await res.json();
+            const data = await apiFetch<MedicineHistoryResponse>('/medicines/history', { params: { user_id: userId, days } });
             if (data.success) {
                 setHistory(data.history || []);
             }
@@ -50,14 +31,16 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
     };
 
     useEffect(() => {
-        fetchHistory(daysToShow);
+        const timer = setTimeout(() => { void fetchHistory(daysToShow); }, 0);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [medicines, userId, daysToShow]);
 
     const handleDeleteHistory = async (id: number) => {
         try {
-            await fetch(`${API_BASE_URL}/medicines/history/${id}`, { method: 'DELETE' });
+            await apiFetch(`/medicines/history/${id}`, { method: 'DELETE' });
             fetchHistory();
-        } catch (e) { }
+        } catch { /* ignore delete errors */ }
     };
 
     // Export Logic
@@ -130,13 +113,13 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
     const { missed, scheduled, completed } = getGroupedMedicines();
 
     // Group logs by Date AND Status
-    const groupedLogsByDate = history.reduce((acc: any, log: MedicineHistoryItem) => {
+    const groupedLogsByDate = history.reduce((acc: GroupedMedicineHistory, log: MedicineHistoryItem) => {
         const date = new Date(log.taken_at).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
         if (!acc[date]) acc[date] = { taken: [], missed: [] };
         if (log.status === 'taken') acc[date].taken.push(log);
         else acc[date].missed.push(log);
         return acc;
-    }, {} as any);
+    }, {} as GroupedMedicineHistory);
 
     const MedicineCard = ({ med, type }: { med: Medicine, type: 'missed' | 'scheduled' | 'completed' }) => {
         const theme = {
@@ -380,7 +363,7 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
 
                     {history.length > 0 ? (
                         <div className="space-y-16">
-                            {Object.entries(groupedLogsByDate).map(([date, groups]: [string, any]) => (
+                            {Object.entries(groupedLogsByDate).map(([date, groups]) => (
                                 <div key={date} className="relative">
                                     <div className="flex items-center gap-4 mb-8">
                                         <h3 className="text-xl font-black text-slate-800 whitespace-nowrap">{date}</h3>
@@ -397,7 +380,7 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
                                                 <span className="font-black text-xs uppercase tracking-widest text-emerald-700/80">Completed Doses ({groups.taken.length})</span>
                                             </div>
                                             <div className="space-y-4">
-                                                {groups.taken.map((log: any) => (
+                                                {groups.taken.map((log: MedicineHistoryItem) => (
                                                     <div key={log.id} className="group flex items-center justify-between p-5 bg-white border border-emerald-100/50 rounded-2xl transition-all shadow-sm hover:shadow-md cursor-default">
                                                         <div className="flex items-center gap-4">
                                                             <div className="w-2 h-2 rounded-full bg-emerald-400" />
@@ -430,7 +413,7 @@ export const MedicineList: React.FC<MedicineListProps> = ({ userId, medicines, o
                                                 <span className="font-black text-xs uppercase tracking-widest text-rose-700/80">Missed Doses ({groups.missed.length})</span>
                                             </div>
                                             <div className="space-y-4">
-                                                {groups.missed.map((log: any) => (
+                                                {groups.missed.map((log: MedicineHistoryItem) => (
                                                     <div key={log.id} className="group flex items-center justify-between p-5 bg-white border border-rose-100/50 rounded-2xl transition-all shadow-sm hover:shadow-md cursor-default">
                                                         <div className="flex items-center gap-4">
                                                             <div className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />

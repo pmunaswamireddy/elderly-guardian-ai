@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Pill, Check, AlertCircle } from 'lucide-react';
-import { API_BASE_URL } from '../config';
+import { apiFetch } from '../lib/api';
+import type { Medicine } from '../types';
 
 interface MedicineEntryModalProps {
     isOpen: boolean;
@@ -11,7 +12,7 @@ interface MedicineEntryModalProps {
     speak?: (text: string) => void;
 }
 
-export const MedicineEntryModal: React.FC<MedicineEntryModalProps & { initialData?: any }> = ({
+export const MedicineEntryModal: React.FC<MedicineEntryModalProps & { initialData?: Medicine | null }> = ({
     isOpen,
     onClose,
     userId,
@@ -63,32 +64,22 @@ export const MedicineEntryModal: React.FC<MedicineEntryModalProps & { initialDat
         setIsSaving(true);
         setError('');
         try {
-            const url = initialData
-                ? `${API_BASE_URL}/medicines/${initialData.id}`
-                : `${API_BASE_URL}/medicines`;
-
+            const path = initialData ? `/medicines/${initialData.id}` : '/medicines';
             const method = initialData ? 'PUT' : 'POST';
-
-            const response = await fetch(url, {
-                method: method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    id: initialData?.id, // Included for reference, though usually not needed in body for PUT
+            await apiFetch(path, {
+                method,
+                json: {
+                    id: initialData?.id,
                     ...form,
                     after_meal: form.afterMeal,
-                    user_id: userId
-                })
+                    user_id: userId,
+                },
             });
-
-            if (response.ok) {
-                const action = initialData ? 'updated' : 'added';
-                if (speak) speak(`Medication ${form.name} has been ${action} successfully.`);
-                onSuccess();
-                onClose();
-            } else {
-                setError('Failed to save medicine. Please try again.');
-            }
-        } catch (err) {
+            const action = initialData ? 'updated' : 'added';
+            if (speak) speak(`Medication ${form.name} has been ${action} successfully.`);
+            onSuccess();
+            onClose();
+        } catch {
             setError('Connection error. Please check your backend.');
         } finally {
             setIsSaving(false);
