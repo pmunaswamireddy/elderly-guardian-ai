@@ -1,4 +1,7 @@
+import os
+import secrets
 import sqlite3
+from security import hash_password, is_hashed_password, verify_password
 import json
 import os
 from datetime import datetime, timedelta
@@ -607,21 +610,24 @@ def authenticate_user(email: str, password: str) -> Optional[Dict]:
             'ai_voice_pitch', 'ai_voice_clarity', 'ai_voice_gender', 'ai_voice_rate'
         ]
         
-        # Use only columns that exist
+        # Use only columns that exist (fetch password internally for KDF verification)
         selected_columns = base_columns.copy()
         for col in optional_columns:
             if col in existing_columns:
                 selected_columns.append(col)
         
-        query = f"SELECT {', '.join(selected_columns)} FROM users WHERE (email = ? OR name = ?) AND password = ?"
-        print(f"[AUTH DEBUG] Query: {query}")
-        
-        cursor.execute(query, (email, email, password))
+        query = f"SELECT {', '.join(selected_columns)}, password FROM users WHERE email = ? OR name = ?"
+        cursor.execute(query, (email, email))
         row = cursor.fetchone()
         
         if not row:
-            print(f"[AUTH DEBUG] No user found for email: {email}")
             return None
+        stored_password = row[len(selected_columns)]
+        if not verify_password(password, stored_password):
+            return None
+        if not is_hashed_password(stored_password):
+            cursor.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(password), row[0]))
+            conn.commit()
         
         # Build result dynamically
         result = {}
@@ -735,7 +741,7 @@ def update_admin_credentials(user_id: int, email: str, password: str) -> bool:
     conn = db.get_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("UPDATE users SET email = ?, password = ? WHERE id = ?", (email, password, user_id))
+        cursor.execute("UPDATE users SET email = ?, password = ? WHERE id = ?", (email, hash_password(password), user_id))
         conn.commit()
         return cursor.rowcount > 0
     except Exception as e:
@@ -1253,7 +1259,7 @@ def create_guest_user() -> Optional[Dict]:
     guest_id = str(uuid.uuid4())[:8]
     guest_name = f"Guest_{guest_id}"
     guest_email = f"guest_{guest_id}@elderlyguardian.com"
-    guest_password = "guestpassword123" # Standard for all guests, but IDs are unique
+    guest_password = secrets.token_urlsafe(16)
     
     # Randomly assign a role or other temp attributes if needed
     user = create_user(guest_name, guest_email, guest_password, role="guest")
@@ -1271,7 +1277,7 @@ def create_user(name: str, email: str, password: str, phone: str = None, role: s
         cursor.execute("""
             INSERT INTO users (name, email, password, phone, role)
             VALUES (?, ?, ?, ?, ?)
-        """, (name, email, password, phone, role))
+        """, (name, email, hash_password(password), phone, role))
         
         user_id = cursor.lastrowid
         conn.commit()
@@ -1359,7 +1365,7 @@ def update_admin_credentials(user_id: int, email: str, password: str) -> bool:
         UPDATE users 
         SET email = ?, password = ?
         WHERE id = ? AND role IN ('admin', 'super_admin')
-    """, (email, password, user_id))
+    """, (email, hash_password(password), user_id))
     
     success = cursor.rowcount > 0
     conn.commit()
@@ -1649,27 +1655,25 @@ def get_admin_tasks() -> List[Dict]:
 
 # Initialize admin user if not exists
 def init_admin_user():
-    """Create permanent admin user"""
-    admin_email = "admin@elderlyguardian.com"
-    admin_password = "password"
+    """Create initial admin user ONLY if missing; never overwrite an existing password."""
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@elderlyguardian.com").strip()
+    initial_password = os.getenv("ADMIN_INITIAL_PASSWORD", "").strip()
     
     conn = db.get_connection()
     cursor = conn.cursor()
     
-    # Check if admin user exists
-    cursor.execute("SELECT id FROM users WHERE email = ?", (admin_email,))
+    cursor.execute("SELECT id FROM users WHERE email = ? OR role IN ('admin', 'super_admin') LIMIT 1", (admin_email,))
     if not cursor.fetchone():
-        # Create admin user
+        pwd = initial_password or secrets.token_urlsafe(12)
         cursor.execute("""
             INSERT INTO users (name, email, password, role)
             VALUES (?, ?, ?, ?)
-        """, ("Administrator", admin_email, admin_password, "admin"))
-        print("Admin user created successfully")
-    else:
-        # Force update password for existing admin to ensure access
-        cursor.execute("UPDATE users SET password = ? WHERE email = ?", (admin_password, admin_email))
+        """, ("Administrator", admin_email, hash_password(pwd), "admin"))
         conn.commit()
-        print("Admin user already exists - Password updated")
+        if initial_password:
+            print(f"Admin user created for {admin_email}")
+        else:
+            print(f"[SECURITY] Admin user created for {admin_email}. Set ADMIN_INITIAL_PASSWORD in env or rotate immediately.")
     
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS user_locations (
@@ -1694,7 +1698,7 @@ def update_user_credentials(user_id: int, email: str, password: str) -> bool:
     conn = db.get_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("UPDATE users SET email = ?, password = ? WHERE id = ?", (email, password, user_id))
+        cursor.execute("UPDATE users SET email = ?, password = ? WHERE id = ?", (email, hash_password(password), user_id))
         conn.commit()
         return cursor.rowcount > 0
     except Exception as e:
@@ -2339,3 +2343,18 @@ def get_user_context(user_id: int):
         "vitals": get_latest_vitals(user_id),
         "appointments": get_appointments(user_id)
     }
+
+
+def update_user_password(user_id: int, password: str) -> bool:
+    """Update a user's password with salted KDF hashing."""
+    conn = db.get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("UPDATE users SET password = ? WHERE id = ?", (hash_password(password), user_id))
+        conn.commit()
+        return cursor.rowcount > 0
+    except Exception as e:
+        print(f"Error updating password: {e}")
+        return False
+    finally:
+        conn.close()
