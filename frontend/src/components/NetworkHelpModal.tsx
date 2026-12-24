@@ -107,9 +107,9 @@ export const NetworkHelpModal: React.FC<NetworkHelpModalProps> = ({ isOpen, onCl
 
                             <div className="text-center">
                                 <p className="text-xs text-slate-400 mb-2">Or, on this computer only:</p>
-                                <a href="http://localhost:3001" className="inline-flex items-center gap-2 text-sm font-bold text-indigo-600 hover:text-indigo-700 hover:underline">
+                                <a href={`${window.location.protocol}//localhost:${window.location.port || '3000'}`} className="inline-flex items-center gap-2 text-sm font-bold text-indigo-600 hover:text-indigo-700 hover:underline">
                                     <ExternalLink className="w-4 h-4" />
-                                    Switch to localhost:3001
+                                    Open on localhost
                                 </a>
                             </div>
                         </div>

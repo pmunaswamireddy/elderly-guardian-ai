@@ -9,8 +9,9 @@ export function useAuth() {
     const [isLoggedIn, setIsLoggedIn] = useState(false);
     const [loading, setLoading] = useState(true);
 
-    // Initial load
+    // Initial load + wake sleeping backend early
     useEffect(() => {
+        fetch(`${API_BASE_URL}/health`).catch(() => undefined);
         const init = async () => {
             const savedUserId = readStoredUserId() || localStorage.getItem('user_id');
             if (savedUserId) {
@@ -62,7 +63,7 @@ export function useAuth() {
             } catch (e) {
                 console.error("Failed to poll user status", e);
             }
-        }, 2000);
+        }, 30000);
         return () => clearInterval(interval);
     }, [user?.id, user?.role]);
 
@@ -104,7 +105,10 @@ export function useAuth() {
             return { success: false, error: data.detail || 'Login failed' };
         } catch (err: unknown) {
             console.error("Login failed:", err);
-            const errorMessage = err instanceof Error ? err.message : 'Connection error';
+            const raw = err instanceof Error ? err.message : 'Connection error';
+            const errorMessage = /failed to fetch/i.test(raw)
+                ? 'Server is waking up or unreachable. Please wait 15–30 seconds and try again.'
+                : raw;
             return { success: false, error: errorMessage };
         }
     };
