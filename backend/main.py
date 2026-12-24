@@ -216,7 +216,7 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()] or ["https://frontend-nine-dusky-21.vercel.app"],
-    allow_origin_regex=None if os.getenv("ALLOWED_ORIGINS", "").strip() else r"https://frontend-nine-dusky.*\.vercel\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+",
+    allow_origin_regex=None if os.getenv("ALLOWED_ORIGINS", "").strip() else r"https://frontend-[a-z0-9]+-pmunaswamireddys-projects\.vercel\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
